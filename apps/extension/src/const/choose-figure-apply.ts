@@ -10,4 +10,10 @@ export const CHOOSE_FIGURE_APPLY_FRESH_BURST_MS = [
 export const CHOOSE_FIGURE_SKILL_CHANGE_EVENT = 'SKILL_CHANGE';
 
 /** 房间座位表更新时触发一次身份写入尝试。 */
-export const CHOOSE_FIGURE_READY_PROTOCOL_NAMES = ['GsCReadyResp', 'ClientEnterTableRep'] as const;
+export const CHOOSE_FIGURE_READY_PROTOCOL_NAMES = [
+  'GsCReadyResp',
+  'ClientEnterTableRep',
+  'ClientTableinfoRep',
+  'ClientTableInfoRep',
+  'GsCModifyUserseatNtf',
+] as const;

@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/index.js",
     "cleanup:feedback": "node scripts/cleanup-feedback-attachments.js",
+    "migrate:anniversary": "node scripts/migrate-anniversary-assist.js",
     "deploy": "node deploy/push.js"
   },
   "dependencies": {

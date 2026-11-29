@@ -19,17 +19,22 @@ import {
   CHOOSE_FIGURE_LOCK_KEY_BASE,
   CHOOSE_FIGURE_LOCK_VERSION
 } from '../../const/choose-figure-lock.ts';
+import { CHOOSE_FIGURE_SPECTATOR_CONFLICT_MIN } from '../../const/choose-figure-spectator.ts';
 import { loggedInAccountStorageKey } from '../skin-background/skin-runtime.ts';
 import {
   CHOOSE_IDENTITY_PLAYER_COUNT,
-  figureByClientOrder,
+  type ChooseFigureRoster,
   figureConflicts,
   figureForChooseIdentityOrder,
+  figureForRosterClient,
   isChooseFigureSetting,
   isExplicitChooseFigure,
   isIdentityFigure,
+  readDoubleNeiJianSetting,
   resolveSeatFigure,
-  shouldRevealIdentityFigures
+  rosterMatchesGameClients,
+  shouldRevealIdentityFigures,
+  type SeatFigureDecision,
 } from './choose-figure.ts';
 
 type UnknownRecord = Record<string, unknown>;
@@ -70,6 +75,9 @@ export function installChooseFigureController(
   gameEvents?: GameEventBus
 ): () => void {
   let stableClientIds: string[] = [];
+  /** 与 clientIds 平行的等待房 SeatID，0–7；无则按 datum 下标。 */
+  let stableWaitingSeatIds: Array<number | null> = [];
+  let stableRosterHasWaitingSeatIds = false;
   let stableRoomKey = '';
   /** 本局锁定的「账号 → 身份」。座位顺序再怎么变，同一个人的身份不变。 */
   const lockedFigures = new Map<string, number>();
@@ -102,6 +110,12 @@ export function installChooseFigureController(
       if (saved?.version !== CHOOSE_FIGURE_LOCK_VERSION) throw new Error('stale');
       if (typeof saved?.roomKey === 'string') cachedRoomKey = saved.roomKey;
       if (Array.isArray(saved?.clientIds)) stableClientIds = saved.clientIds.map((value) => String(value));
+      if (Array.isArray(saved?.waitingSeatIds)) {
+        stableWaitingSeatIds = saved.waitingSeatIds.map((value) => (
+          value === null || value === undefined ? null : Number(value)
+        ));
+        stableRosterHasWaitingSeatIds = saved.hasWaitingSeatIds === true;
+      }
       if (saved?.figures && typeof saved.figures === 'object') {
         for (const [clientId, figure] of Object.entries(saved.figures as Record<string, unknown>)) {
           const value = Number(figure);
@@ -225,6 +239,8 @@ export function installChooseFigureController(
         version: CHOOSE_FIGURE_LOCK_VERSION,
         roomKey: cachedRoomKey,
         clientIds: stableClientIds,
+        waitingSeatIds: stableWaitingSeatIds,
+        hasWaitingSeatIds: stableRosterHasWaitingSeatIds,
         figures: Object.fromEntries(lockedFigures),
         figuresByName: Object.fromEntries(lockedByName),
         figuresBySeat: Object.fromEntries(lockedBySeat)
@@ -236,6 +252,8 @@ export function installChooseFigureController(
 
   function clearFigureLock(): void {
     stableClientIds = [];
+    stableWaitingSeatIds = [];
+    stableRosterHasWaitingSeatIds = false;
     stableRoomKey = '';
     lockedFigures.clear();
     lockedBySeat.clear();
@@ -282,12 +300,12 @@ export function installChooseFigureController(
         }
         return;
       }
-      const currentClientIds = readClientIds(
-        asRecord(room?.TabbleSeatInfos)
+      const seatInfos = asRecord(room?.TabbleSeatInfos)
         ?? asRecord(room?.tabbleSeatInfos)
         ?? asRecord(room?.TableSeatInfos)
-        ?? asRecord(room?.tableSeatInfos)
-      );
+        ?? asRecord(room?.tableSeatInfos);
+      const roomRoster = readChooseFigureRoster(seatInfos);
+      const currentClientIds = roomRoster?.clientIds ?? [];
       if (currentClientIds.length !== 8) {
         recordDebug(debug, {
           event: 'poll', diagnostic: 'room-seat-list-not-ready',
@@ -301,22 +319,36 @@ export function installChooseFigureController(
       const seatUis = readSeatUis(scene);
       /** 牌局场景存在就是在局内。 */
       const inMatch = readSeatUis(asRecord(locateGameScene(globalObject))).length > 0;
+      const spectating = isSpectatingChooseFigureMatch(scene, seatUis);
+      const doubleNeiJian = readDoubleNeiJianSetting(setting);
+      const stableRoster = buildStableRosterSnapshot(
+        stableClientIds,
+        stableWaitingSeatIds,
+        stableRosterHasWaitingSeatIds
+      );
       const seatReads = seatUis.map((seatUi) => {
         const seat = asRecord(seatUi.seat);
         const manager = asRecord(seatUi.figureManager) ?? asRecord(seatUi.FigureManager);
+        const isSelf = spectating ? false : seatUi === scene?.SelfSeatUi;
         return {
           seatUi,
           manager,
           clientId: readSeatClientId(seat),
           seatName: readSeatName(seat),
           seatId: readSeatId(seat),
-          isSelf: seatUi === scene?.SelfSeatUi,
+          isSelf,
           /** 这一轮还没写过任何东西时，这里读到的就是游戏给的身份。 */
           gameFigure: Number(manager?.Figure)
         };
       });
       const selfRead = seatReads.find((read) => read.isSelf) ?? null;
       const selfGameFigure = isIdentityFigure(selfRead?.gameFigure) ? Number(selfRead?.gameFigure) : 0;
+      const gameClientIds = seatReads.map((read) => read.clientId).filter(Boolean);
+      const rosterAligned = Boolean(
+        stableRoster
+        && inMatch
+        && rosterMatchesGameClients(stableRoster, gameClientIds)
+      );
       const hasLock = lockedFigures.size > 0 || lockedByName.size > 0 || lockedBySeat.size > 0;
       const capturePending = inMatch && !hasLock && stableClientIds.length !== CHOOSE_IDENTITY_PLAYER_COUNT;
       // 房间座位表才是身份顺序，画面座位号不是。认身份的两个时机：
@@ -328,8 +360,10 @@ export function installChooseFigureController(
         // 刚被作废过的那份顺序不再重复认，否则每轮都会重认一次再作废一次。
         && orderKey !== rejectedOrderKey;
       let mappingRebuilt = false;
-      if (canCapture && (orderKey !== stableClientIds.join(',') || roomKey !== cachedRoomKey)) {
-        stableClientIds = currentClientIds;
+      if (canCapture && roomRoster && (orderKey !== stableClientIds.join(',') || roomKey !== cachedRoomKey)) {
+        stableClientIds = [...roomRoster.clientIds];
+        stableWaitingSeatIds = [...roomRoster.waitingSeatIds];
+        stableRosterHasWaitingSeatIds = roomRoster.hasWaitingSeatIds;
         stableRoomKey = roomKey;
         cachedRoomKey = roomKey;
         lockedFigures.clear();
@@ -337,37 +371,50 @@ export function installChooseFigureController(
         lockedBySeat.clear();
         frozenAfterReconnect = false;
         for (const clientId of stableClientIds) {
-          const figure = figureByClientOrder(stableClientIds, clientId);
+          const figure = figureForRosterClient(roomRoster, clientId, doubleNeiJian);
           if (clientId && figure > 0) lockedFigures.set(clientId, figure);
         }
         persistFigureLock();
         mappingRebuilt = true;
         recordDebug(debug, {
-          event: 'capture', roomKey, inMatch,
+          event: 'capture', roomKey, inMatch, spectating,
+          hasWaitingSeatIds: roomRoster.hasWaitingSeatIds,
           stableClientTokens: stableClientIds.map(clientToken)
         });
       }
+      const activeRoster = buildStableRosterSnapshot(
+        stableClientIds.length === 8 ? stableClientIds : currentClientIds,
+        stableWaitingSeatIds,
+        stableRosterHasWaitingSeatIds
+      );
+      const rosterForMapping = activeRoster ?? roomRoster;
       const seatMappings: Array<Record<string, unknown>> = [];
+      /** 旁观进局且房单与桌面账号对不齐时，禁止按画面座位号猜身份。 */
+      const allowSeatIndexFallback = !spectating && (!inMatch || capturePending) && !lockedFigures.size;
       // 按这份锁定算出每个座位该显示什么身份。
       const planned = seatReads.map((read) => {
         const seatOrder = seatOrderIndex(read.seatId);
+        const byRoomOrder = rosterForMapping
+          ? figureForRosterClient(rosterForMapping, read.clientId, doubleNeiJian)
+          : 0;
         const decision = resolveSeatFigure({
           isSelf: read.isSelf,
           byAccount: read.clientId ? lockedFigures.get(read.clientId) : undefined,
           byName: read.seatName ? lockedByName.get(read.seatName) : undefined,
           bySeat: read.seatId !== null ? lockedBySeat.get(read.seatId) : undefined,
-          byRoomOrder: figureByClientOrder(stableClientIds, read.clientId),
-          // 局内等账号顺序还没认全时，暂时用画面座位号垫一下，认全后只走房间顺序。
-          bySeatIndex: (!inMatch || capturePending) && !lockedFigures.size && seatOrder !== null
+          byRoomOrder,
+          // 仅入局玩家在房单未齐时用画面座位号垫；旁观与局内桌位旋转无关。
+          bySeatIndex: allowSeatIndexFallback && seatOrder !== null
             ? figureForChooseIdentityOrder(seatOrder)
             : 0
         });
         return { read, decision };
       });
-      // 只拿自己那格和服务器对照：别人的 Figure 可能是上一局残留，整桌对照会把顺序误作废。
-      const knownConflicts = planned.filter(({ read, decision }) => (
-        read.isSelf && shouldTrustGameFigure(read) && figureConflicts(decision.figure, read.gameFigure)
-      ));
+      const knownConflicts = collectChooseFigureMappingConflicts(
+        planned,
+        spectating,
+        shouldTrustGameFigure
+      );
       if (knownConflicts.length > 0) {
         recordDebug(debug, {
           event: 'mapping-rejected', roomKey, inMatch, rebuilt: mappingRebuilt,
@@ -381,9 +428,15 @@ export function installChooseFigureController(
         clearFigureLock();
         rejectedOrderKey = orderKey;
       }
+      const blockSpectatorWrite = spectating && inMatch && !rosterAligned;
       for (const { read, decision } of planned) {
         const { figure, source } = decision;
-        const writable = decision.writable && knownConflicts.length === 0;
+        const trustSource = source === '序' || source === '账' || source === '名' || source === '座';
+        const writable = decision.writable
+          && knownConflicts.length === 0
+          && !blockSpectatorWrite
+          && !(spectating && source === '位')
+          && !(spectating && inMatch && !trustSource);
         // 只把「账号锁定 / 房间顺序」这两个可信来源记下来：画面座位号只是进房前的
         // 垫底猜测，一旦当成锁定，后面房间顺序算对了也翻不回来。
         const trusted = source === '账' || source === '序';
@@ -418,6 +471,8 @@ export function installChooseFigureController(
         modeEnabled: true,
         selfFigure: figureName(selfGameFigure),
         inMatch,
+        spectating,
+        rosterAligned,
         frozenAfterReconnect,
         currentClientTokens: currentClientIds.map(clientToken),
         stableRoomKey,
@@ -548,6 +603,7 @@ function roomController(globalObject: GameRuntimeWindow): UnknownRecord | null {
     asRecord(locator.manager('RoomControler')),
     asRecord(locator.manager('RoomController')),
     roomFromReady(locator),
+    roomFromServerProxyEvents(locator),
     firstRoom(Array.isArray(managerList) ? managerList : []),
     lookupNamed(globals, 'RoomControler'),
     asRecord(asRecord(globals.GameContext)?.RoomControler),
@@ -580,6 +636,120 @@ function roomFromReady(locator: ReturnType<typeof createLayaObjectLocator>): Unk
     if (hasTableSetting(caller)) return caller;
   }
   return null;
+}
+
+/** 旁观进局时 ClassUtils 未必取得到房间单例，从常见协议监听者回捞。 */
+function roomFromServerProxyEvents(locator: ReturnType<typeof createLayaObjectLocator>): UnknownRecord | null {
+  const events = asRecord(locator.manager('ServerProxy')?._events);
+  if (!events) return null;
+  for (const eventName of ['ClientTableinfoRep', 'ClientTableInfoRep', 'GsCModifyUserseatNtf', 'ClientEnterTableRep']) {
+    const listeners = events[eventName];
+    const list = Array.isArray(listeners) ? listeners : [listeners];
+    for (const listener of list) {
+      const caller = asRecord(asRecord(listener)?.caller);
+      if (hasTableSetting(caller)) return caller;
+    }
+  }
+  return null;
+}
+
+type ChooseFigureSeatRead = {
+  isSelf: boolean;
+  manager: UnknownRecord | null;
+  gameFigure: number;
+};
+
+/** 入局玩家只校验自己；旁观没有本座时用多座冲突作废错误房单。 */
+function collectChooseFigureMappingConflicts(
+  planned: Array<{ read: ChooseFigureSeatRead; decision: SeatFigureDecision }>,
+  spectating: boolean,
+  trustGameFigure: (read: ChooseFigureSeatRead) => boolean
+): Array<{ read: ChooseFigureSeatRead; decision: SeatFigureDecision }> {
+  if (!spectating) {
+    return planned.filter(({ read, decision }) => (
+      read.isSelf && trustGameFigure(read) && figureConflicts(decision.figure, read.gameFigure)
+    ));
+  }
+  const trustedSources = new Set(['序', '账']);
+  const conflicts = planned.filter(({ read, decision }) => (
+    trustedSources.has(decision.source)
+    && trustGameFigure(read)
+    && figureConflicts(decision.figure, read.gameFigure)
+  ));
+  return conflicts.length >= CHOOSE_FIGURE_SPECTATOR_CONFLICT_MIN ? conflicts : [];
+}
+
+/**
+ * 无本座 UI 或八座都读不到账号时视作旁观。
+ * 旁观不能把任意一座当 isSelf，否则那一格会信游戏局内揭示态。
+ */
+function isSpectatingChooseFigureMatch(scene: UnknownRecord | null, seatUis: UnknownRecord[]): boolean {
+  if (!scene || seatUis.length === 0) return false;
+  const selfUi = scene.SelfSeatUi ?? scene.selfSeatUi;
+  if (!selfUi) return true;
+  return !seatUis.some((seatUi) => seatUi === selfUi);
+}
+
+function buildStableRosterSnapshot(
+  clientIds: string[],
+  waitingSeatIds: Array<number | null>,
+  hasWaitingSeatIds: boolean
+): ChooseFigureRoster | null {
+  if (clientIds.length !== CHOOSE_IDENTITY_PLAYER_COUNT) return null;
+  return {
+    clientIds,
+    waitingSeatIds: waitingSeatIds.length === CHOOSE_IDENTITY_PLAYER_COUNT
+      ? waitingSeatIds
+      : clientIds.map((_, index) => index),
+    hasWaitingSeatIds,
+  };
+}
+
+/**
+ * 读房间 datum 原文顺序，不按画面座位重排。
+ * 有 SeatID 时身份按等待房座号模板，进局桌面旋转不影响映射。
+ */
+function readChooseFigureRoster(seatInfos: UnknownRecord | null): ChooseFigureRoster | null {
+  if (!seatInfos) return null;
+  const raw = seatInfos.datum ?? seatInfos.Datum ?? seatInfos.list ?? seatInfos.objs ?? seatInfos;
+  const list = asList(raw);
+  if (list.length !== CHOOSE_IDENTITY_PLAYER_COUNT) return null;
+  const clientIds: string[] = [];
+  const rawSeatIds: Array<number | null> = [];
+  for (const entry of list) {
+    clientIds.push(readDatumClientId(entry));
+    rawSeatIds.push(readDatumSeatIndex(entry));
+  }
+  if (clientIds.filter(Boolean).length < 2) return null;
+  const hasWaitingSeatIds = rawSeatIds.some((value) => value !== null);
+  const waitingSeatIds = hasWaitingSeatIds
+    ? normalizeChooseFigureWaitingSeatIds(rawSeatIds)
+    : clientIds.map((_, index) => index);
+  if (hasWaitingSeatIds && waitingSeatIds.some((value) => value === null)) return null;
+  if (hasWaitingSeatIds) {
+    const known = waitingSeatIds.filter((value): value is number => value !== null);
+    if (known.length !== CHOOSE_IDENTITY_PLAYER_COUNT || new Set(known).size !== CHOOSE_IDENTITY_PLAYER_COUNT) {
+      return null;
+    }
+  }
+  return {
+    clientIds,
+    waitingSeatIds,
+    hasWaitingSeatIds,
+  };
+}
+
+/** 等待房 SeatID 可能是 1–8，统一成模板用的 0–7。 */
+function normalizeChooseFigureWaitingSeatIds(rawSeatIds: readonly (number | null)[]): Array<number | null> {
+  const oneBased = rawSeatIds.some((value) => value !== null && value >= CHOOSE_IDENTITY_PLAYER_COUNT);
+  return rawSeatIds.map((value) => {
+    if (value === null) return null;
+    const seatId = oneBased && value >= 1 && value <= CHOOSE_IDENTITY_PLAYER_COUNT
+      ? value - 1
+      : value === CHOOSE_IDENTITY_PLAYER_COUNT ? CHOOSE_IDENTITY_PLAYER_COUNT - 1 : value;
+    if (seatId >= 0 && seatId < CHOOSE_IDENTITY_PLAYER_COUNT) return seatId;
+    return null;
+  });
 }
 
 /** 牌局优先；人还在等待房间时用当前场景上的座位。 */

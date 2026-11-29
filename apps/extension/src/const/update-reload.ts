@@ -23,3 +23,6 @@ export const UPDATE_DONE_TOAST_MS = 6000;
 
 /** 刷新前写进这一页会话存储的记录：刷新后据此提示已更新，没换成新版时不再为同一版本刷新。 */
 export const UPDATE_RELOAD_SESSION_KEY = 'XC::update-reload';
+
+/** 后台自动检查线上版本清单的最短间隔，避免 focus 连发刷接口。 */
+export const UPDATE_MANIFEST_CHECK_MIN_INTERVAL_MS = 15 * 60_000;

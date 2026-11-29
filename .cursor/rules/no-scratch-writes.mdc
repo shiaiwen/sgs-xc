@@ -1,0 +1,23 @@
+---
+description: scratch 目录已整目录忽略，Agent 禁止向其中写入
+alwaysApply: true
+---
+
+# 禁止向 scratch 写入
+
+`scratch/` 整目录已在根 `.gitignore` 忽略，**不参与**打包、微端/油猴运行、服务端与门户部署；业务代码与 `package.json` 脚本均不读取该目录。
+
+## Agent 禁止
+
+- 不得在 `scratch/` 下新建、修改或保存任何文件，包括截图、浏览器 profile、验收图、草稿、摘录。
+- 不得把用户误放在 `apps/` 等路径的临时图再挪到 `scratch/`。
+
+## 应使用的位置
+
+- 验收截图与对比图：Cursor 聊天工作区 `assets/agent-shots/`，见 `agent-screenshot-output.mdc`。
+- 扩展本地调试与逆向镜像：`apps/extension/.dev-data/`。
+- 一次性根目录调试脚本：以 `.tmp-` 开头的文件名，且用户数据目录优先写到 `.dev-data/`，不要写 `scratch/`。
+
+## 说明
+
+仓库里若仍有历史 `.tmp-*.cjs` 指向 `scratch/`，仅为本机手工调试残留，删掉或改掉路径不影响产品功能。

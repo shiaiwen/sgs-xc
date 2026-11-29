@@ -10,6 +10,7 @@ import {
 } from '../../adapters/laya-object-locator.ts';
 import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import type { GameEventBus } from '../../runtime/game-event-bus.ts';
+import { detectSettlementBlockingInput } from '../../runtime/native-hud-post-game-guard.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { showToast } from '../../ui/toast/show-toast.ts';
 import { isFavoriteInUse } from './favorite-in-use.ts';
@@ -156,6 +157,8 @@ export function installSkinPaperController(
   let runtimeBlobUrl = '';
   /** 当前临时地址是从哪个原图地址拉下来的。收藏项靠它判断是否正在使用。 */
   let runtimeBlobSourceUrl = '';
+  let runtimeBlobAccount = '';
+  let disposed = false;
   /** 游戏已发出切到牌局以外页面的通知、新页面还没换上。 */
   let leavingMatch = false;
 
@@ -168,37 +171,41 @@ export function installSkinPaperController(
     }
     runtimeBlobUrl = '';
     runtimeBlobSourceUrl = '';
+    runtimeBlobAccount = '';
   }
 
   /** 正在读的上传文件。几处同时要同一个文件时共用一次读取，免得后读完的把先读完、正在画的地址撤掉。 */
   const uploadLoads = new Map<string, Promise<string>>();
 
-  /** 上传项按编号读出本机文件。同一个文件只读一次，地址不变，正在放的视频不会被重新加载。 */
+  /** 按账号和编号下载云端文件，同一背景共用播放地址。 */
   async function resolveUploadedResource(resource: Partial<BackgroundResource>, url: string): Promise<Partial<BackgroundResource>> {
-    if (runtimeBlobUrl && runtimeBlobSourceUrl === url) return { ...resource, url: runtimeBlobUrl };
-    let loading = uploadLoads.get(url);
+    const account = paperAccountId();
+    const key = `${account}:${url}`;
+    if (runtimeBlobUrl && runtimeBlobSourceUrl === url && runtimeBlobAccount === account) return { ...resource, url: runtimeBlobUrl };
+    let loading = uploadLoads.get(key);
     if (!loading) {
       loading = uploads.load(uploadedBackgroundIdFromUrl(url))
         .then((blob) => {
-          if (!blob) return '';
-          if (runtimeBlobUrl && runtimeBlobSourceUrl === url) return runtimeBlobUrl;
+          if (!blob || disposed || paperAccountId() !== account) return '';
+          if (runtimeBlobUrl && runtimeBlobSourceUrl === url && runtimeBlobAccount === account) return runtimeBlobUrl;
           revokeRuntimeBlobUrl();
           runtimeBlobUrl = URL.createObjectURL(blob);
           runtimeBlobSourceUrl = url;
+          runtimeBlobAccount = account;
           return runtimeBlobUrl;
         })
         .catch((error) => {
           console.warn('[小抄背景] 读取上传的背景失败:', error);
           return '';
         })
-        .finally(() => uploadLoads.delete(url));
-      uploadLoads.set(url, loading);
+        .finally(() => uploadLoads.delete(key));
+      uploadLoads.set(key, loading);
     }
     const playableUrl = await loading;
     return playableUrl ? { ...resource, url: playableUrl } : resource;
   }
 
-  /** 跨域原画转 blob，避免 Laya loadImage 因 CORS 静默失败。上传项转成本机文件地址。 */
+  /** 跨域原画转 blob，避免 Laya loadImage 因 CORS 静默失败。上传项下载后转临时播放地址。 */
   async function resolvePlayableResource(resource: Partial<BackgroundResource>): Promise<Partial<BackgroundResource>> {
     const url = String(resource.url || '').trim();
     if (isUploadedBackgroundUrl(url)) return resolveUploadedResource(resource, url);
@@ -245,9 +252,10 @@ export function installSkinPaperController(
     return !leavingMatch && Boolean(locator.gameScene());
   }
 
-  /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。 */
+  /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。战绩等结算窗打开时一律先收起，避免原画挡 UI。 */
   function shouldShow(): boolean {
     if (!hasStoredPicture()) return false;
+    if (detectSettlementBlockingInput(globalObject)) return false;
     if (configStore.get('skin.allPaper') === true) return true;
     return inMatch();
   }
@@ -460,19 +468,34 @@ export function installSkinPaperController(
   function uploadPreview(favorite: BackgroundFavorite): Promise<string> {
     const id = uploadedBackgroundIdFromUrl(favorite.resource.url);
     if (!id) return Promise.resolve('');
-    let preview = uploadPreviews.get(id);
+    const account = paperAccountId();
+    const key = `${account}:${id}`;
+    let preview = uploadPreviews.get(key);
     if (!preview) {
       preview = uploads.load(id)
-        .then((blob) => blob ? createBackgroundPreviewUrl(blob, isBackgroundResourceVideo(favorite.resource.type)) : '')
-        .catch(() => '');
-      uploadPreviews.set(id, preview);
+        .then((blob) => blob && !disposed && paperAccountId() === account ? createBackgroundPreviewUrl(blob, isBackgroundResourceVideo(favorite.resource.type)) : '')
+        .then((url) => {
+          if (!url) uploadPreviews.delete(key);
+          if (disposed || paperAccountId() !== account) {
+            if (url) URL.revokeObjectURL(url);
+            return '';
+          }
+          return url;
+        })
+        .catch(() => { uploadPreviews.delete(key); return ''; });
+      uploadPreviews.set(key, preview);
     }
     return preview;
   }
 
   function releaseUploadPreview(id: string): void {
-    const preview = uploadPreviews.get(id);
-    uploadPreviews.delete(id);
+    const key = `${paperAccountId()}:${id}`;
+    releaseUploadPreviewKey(key);
+  }
+
+  function releaseUploadPreviewKey(key: string): void {
+    const preview = uploadPreviews.get(key);
+    uploadPreviews.delete(key);
     void preview?.then((url) => {
       if (url) URL.revokeObjectURL(url);
     });
@@ -480,36 +503,46 @@ export function installSkinPaperController(
 
   /** 存下文件，加进小抄背景列表，再像点列表里的任何一项一样设为背景。 */
   async function uploadBackground(file: File): Promise<boolean> {
+    const account = paperAccountId();
     let saved: UploadedBackgroundFile;
     try {
-      saved = await uploads.save(file);
+      const ids = store.favorites().map((favorite) => uploadedBackgroundIdFromUrl(favorite.resource.url));
+      saved = await uploads.save(file, ids);
     } catch (error) {
       showToast(error instanceof Error ? error.message : '上传失败', 'error', 4000);
+      return false;
+    }
+    if (paperAccountId() !== account) {
+      uploads.uploadInBackground(saved.id, account);
       return false;
     }
     const favorite = uploadedFavorite(saved);
     store.addFavorite(favorite);
     const applied = await applyBackground(favorite.resource);
+    uploads.uploadInBackground(saved.id, account);
     if (!applied && saved.isVideo) showToast('视频背景加载失败，换 H.264 编码的 MP4 或先用图片', 'error', 5000);
     return applied;
   }
 
-  /** 从列表删掉一项，上传项连本机文件一起删。正在用的那项不让删。 */
+  /** 上传项先删服务器文件，成功后才移除收藏并释放上传名额。 */
   async function removeFavorite(favorite: BackgroundFavorite): Promise<void> {
     if (isCurrentFavorite(favorite) || store.loadResource().url === favorite.resource.url) {
       showToast('正在用的背景不能删，先换一个', 'warning');
       return;
     }
+    const id = uploadedBackgroundIdFromUrl(favorite.resource.url);
+    if (id) {
+      const account = paperAccountId();
+      try { await uploads.remove(id); }
+      catch (error) {
+        showToast(error instanceof Error ? error.message : '删除失败，请稍后重试', 'error', 4000);
+        return;
+      }
+      if (paperAccountId() !== account) return;
+      releaseUploadPreview(id);
+    }
     store.removeFavorite(favorite.id);
     refreshChangeSkinWindow();
-    const id = uploadedBackgroundIdFromUrl(favorite.resource.url);
-    if (!id) return;
-    releaseUploadPreview(id);
-    try {
-      await uploads.remove(id);
-    } catch (error) {
-      console.warn('[小抄背景] 删除上传的文件失败:', error);
-    }
   }
 
   /** 已经把早先单独存的那份上传背景转进列表的账号。 */
@@ -522,12 +555,27 @@ export function installSkinPaperController(
     legacyUploadCheckedAccount = account;
     try {
       const legacy = await uploads.takeLegacy();
-      if (!legacy) return;
-      const favorite = uploadedFavorite(legacy.file);
-      store.addFavorite(favorite);
-      if (legacy.active) store.saveResource(favorite.resource);
+      if (paperAccountId() !== account) return;
+      if (legacy) {
+        const favorite = uploadedFavorite(legacy.file);
+        store.addFavorite(favorite);
+        if (legacy.active) store.saveResource(favorite.resource);
+      }
     } catch (error) {
       console.warn('[小抄背景] 转移早先的上传背景失败:', error);
+    }
+    if (paperAccountId() !== account) return;
+    try {
+      const ids = store.favorites().map((favorite) => uploadedBackgroundIdFromUrl(favorite.resource.url));
+      const remote = await uploads.sync(ids);
+      if (paperAccountId() !== account) return;
+      for (const file of remote) {
+        const favorite = uploadedFavorite(file);
+        if (!store.isFavorite(favorite.id)) store.addFavorite(favorite);
+      }
+      favoritesTab.refreshList();
+    } catch (error) {
+      console.warn('[小抄背景] 同步服务器背景失败:', error);
     }
   }
 
@@ -1326,8 +1374,7 @@ export function installSkinPaperController(
     unsubscribes.push(options.gameEvents.subscribe((event) => {
       // 结束通知要等牌局页面没了好几秒才来，这时可能已经进了下一局，得按当前页面判断。
       if (event.type === 'game-ended') {
-        if (shouldShow()) void syncVisibility();
-        else hideBackground();
+        void syncVisibility();
       } else if (event.type === 'game-started') {
         options.syncWallpaperMenu();
         void migrateLegacyUpload().then(() => syncVisibility());
@@ -1377,6 +1424,17 @@ export function installSkinPaperController(
     if (backgroundHooksStarted) return;
     backgroundHooksStarted = true;
     watchWindowShow(locator, patcher, tasks, ['ChangeSkinWindow'], () => onChangeSkinWindow(), globalObject);
+    watchWindowShow(
+      locator,
+      patcher,
+      tasks,
+      ['GameZhanJiWindow', 'GameResultWindow', 'GameMvpWindow', 'GeneralOpenResultWindow'],
+      () => {
+        if (!shouldShow()) hideBackground();
+        else void syncVisibility();
+      },
+      globalObject
+    );
     watchSceneSwitchRequest(locator, patcher, tasks, onSceneSwitchRequest, globalObject);
     warmMatchBackgroundFile();
     watchSceneSwitch(
@@ -1442,11 +1500,12 @@ export function installSkinPaperController(
     menuExtension,
     filterMessage,
     dispose() {
+      disposed = true;
       if (typeof window !== 'undefined') {
         window.removeEventListener(CONFIG_ACCOUNT_SYNC_EVENT, onAccountBucketChange);
       }
       revokeRuntimeBlobUrl();
-      [...uploadPreviews.keys()].forEach(releaseUploadPreview);
+      [...uploadPreviews.keys()].forEach(releaseUploadPreviewKey);
       clearDomPageBackgrounds();
       unsubscribes.splice(0).forEach((unsubscribe) => unsubscribe());
       tasks.dispose();

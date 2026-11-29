@@ -142,3 +142,22 @@ export function shouldLeaveWallpaperTabToGame(value: unknown): boolean {
     && !isWallpaperMenuSkinTabValue(value)
     && !isWallpaperMenuThemeTabValue(value);
 }
+
+/** 主题列表沿用官方皮肤页尺寸；两种底栏高度和提示间距取自游戏 loadBase/loadMore。 */
+export const WALLPAPER_THEME_LAYOUT = {
+  width: 311,
+  panelHeight: 420,
+  contentTop: 10,
+  expandedFooterHeight: 30,
+  collapsedFooterHeight: 31,
+  promptTopGap: 21,
+  footerRightGap: 80,
+  footerBottomGap: 5,
+  footerLabelGap: 5
+} as const;
+
+/** 官方主题格子由 showItems 按三列、每行 65 像素排版，去重后的高度沿用同一规则。 */
+export const WALLPAPER_THEME_GRID = { columns: 3, left: 5, top: 11, columnStep: 101, rowStep: 65 } as const;
+
+/** 仅合并这一个势力背景的同资源重复项，同名但图片不同的项仍各自显示。 */
+export const WALLPAPER_DUPLICATE_FACTION_THEME_NAME = '群势力风貌';

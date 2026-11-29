@@ -14,7 +14,8 @@ const remote = process.env.ADMIN_REMOTE || "/home/admin/xc-admin";
 const pm2Name = process.env.ADMIN_PM2_NAME || "xc-admin";
 const listenPort = process.env.ADMIN_PORT || "3001";
 
-const apiBase = process.env.NEXT_PUBLIC_FEEDBACK_API_BASE || "https://xc.95chong.cn";
+// 生产环境由管理台 Nginx 将 /admin/ 和 /api/ 转发给本机 8787。
+const apiBase = process.env.NEXT_PUBLIC_FEEDBACK_API_BASE ?? "";
 const portalOrigin = process.env.NEXT_PUBLIC_PORTAL_ORIGIN || "https://xc.95chong.cn";
 
 function run(command, args = [], options = {}) {
@@ -47,10 +48,10 @@ run("scp", withSshOpts(["-r", ...uploadPaths, `${target}:${remote}/`]));
 
 const remoteBuild = [
   `cd ${remote}`,
-  "npm install --omit=dev",
-  `NEXT_PUBLIC_FEEDBACK_API_BASE='${apiBase}' NEXT_PUBLIC_PORTAL_ORIGIN='${portalOrigin}' npm run build`,
-  `pm2 delete ${pm2Name} 2>/dev/null || true`,
-  `PORT=${listenPort} pm2 start npm --name ${pm2Name} -- start`,
+  "npm install --include=dev --no-audit --no-fund",
+  `NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_FEEDBACK_API_BASE='${apiBase}' NEXT_PUBLIC_PORTAL_ORIGIN='${portalOrigin}' npm run build`,
+  `(pm2 delete ${pm2Name} 2>/dev/null || true)`,
+  `pm2 start node_modules/next/dist/bin/next --name ${pm2Name} -- start --port ${listenPort} --hostname 127.0.0.1`,
   "pm2 save",
 ].join(" && ");
 

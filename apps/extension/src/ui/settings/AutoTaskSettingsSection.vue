@@ -74,34 +74,28 @@ function toggleClaims() {
     </div>
     <BaseDialog
       :open="isOpen"
-      title="自动领取"
+      title="领取设置"
+      :max-width="220"
       dialog-class="xiaochao-block-dialog xiaochao-auto-task-dialog"
       @close="isOpen = false"
     >
-      <section class="xiaochao-block-group">
-        <SettingsGroupTitle title="总开关" />
-        <div class="xiaochao-block-group__grid">
-          <div
-            class="xiaochao-block-switch"
-            :data-tooltip="AUTO_TASK_ENABLED_TOOLTIP"
-          >
-            <span class="xiaochao-block-switch__label">自动领取</span>
-            <label
-              class="xiaochao-block-switch__toggle"
-              :data-tooltip="AUTO_TASK_ENABLED_TOOLTIP"
-              :title="AUTO_TASK_ENABLED_TOOLTIP"
+      <template #header-actions>
+        <div
+          class="xiaochao-auto-task-header-switch"
+          :data-tooltip="AUTO_TASK_ENABLED_TOOLTIP"
+        >
+          <label class="xiaochao-block-switch__toggle">
+            <input
+              type="checkbox"
+              aria-label="总开关"
+              :checked="enabled"
+              @change="updateEnabled"
             >
-              <input
-                type="checkbox"
-                aria-label="自动领取"
-                :checked="enabled"
-                @change="updateEnabled"
-              >
-              <span class="xiaochao-block-switch__slider" />
-            </label>
-          </div>
+            <span class="xiaochao-block-switch__slider" />
+            <span class="xiaochao-block-switch__state" />
+          </label>
         </div>
-      </section>
+      </template>
       <section class="xiaochao-block-group">
         <SettingsGroupTitle title="领取项">
           <button
@@ -113,7 +107,7 @@ function toggleClaims() {
             {{ allClaimsSelected ? '反选' : '全选' }}
           </button>
         </SettingsGroupTitle>
-        <div class="xiaochao-block-group__grid">
+        <div class="xiaochao-auto-task-claims-grid">
           <BlockCheck
             v-for="setting in AUTO_TASK_SKIP_SETTINGS"
             :key="setting.key"
@@ -130,3 +124,13 @@ function toggleClaims() {
     </BaseDialog>
   </section>
 </template>
+
+<style scoped>
+/* 领取项固定两列；写在组件内避免被全局 block-dialog 三列规则盖住。 */
+.xiaochao-auto-task-claims-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 8px;
+  row-gap: 4px;
+}
+</style>

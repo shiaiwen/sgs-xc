@@ -26,7 +26,7 @@ export async function captureRequestLog(context) {
   const path = context.req.path;
   if (path === '/api/logs' || path === '/api/logs/data') return;
   let body = '';
-  if (!ACCOUNT_DATA_PATHS.has(path) && !LARGE_BODY_PATHS.has(path)) {
+  if (!path.startsWith('/api/custom-backgrounds') && !ACCOUNT_DATA_PATHS.has(path) && !LARGE_BODY_PATHS.has(path)) {
     try {
       body = clip(await context.res.clone().text());
     } catch {

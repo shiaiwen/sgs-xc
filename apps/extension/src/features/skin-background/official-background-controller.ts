@@ -13,6 +13,8 @@ import { createMethodPatcher, type PatchableFunction } from '../../runtime/metho
 import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import {
   WALLPAPER_MENU_ATTACH_STAGE_DEPTH,
+  WALLPAPER_THEME_GRID,
+  isWallpaperMenuThemeTabValue,
   WALLPAPER_MENU_HOOK_DELAY_MS,
   WALLPAPER_MENU_PREWARM_FOLLOWUP_MS,
   WALLPAPER_TOP_MENU_OPEN_METHODS,
@@ -47,12 +49,18 @@ import { readOfficialBackgroundChoice, saveOfficialBackgroundChoice } from './sk
 import { PAPER_LOBBY_SCENE_NAMES } from '../../const/paper-all-paper-scene.ts';
 import { mayAttachWallPaperMenuExtension } from './skin-background-session.ts';
 import {
+  dedupeWallPaperThemeItems,
   paintWallpaperSelectionMarks,
   showWallpaperSelectedMark,
   wallpaperChoiceItems,
   wallpaperItemId
 } from './wallpaper-selection-marks.ts';
 import { preloadWallPaperUiResources } from './wallpaper-menu-ui-preload.ts';
+import {
+  ensureWallPaperFactionTagTabsVisible,
+  ensureWallPaperMainTabsVisible,
+  preserveWallPaperThemeExpansion
+} from './wallpaper-theme-tag-tabs.ts';
 const CHOICE_STORAGE_SUFFIX = '::XC_OFFICIAL_BACKGROUND_CHOICE';
 /** 游戏背景层放静态图的方法，第二个参数表示是不是皮肤图。 */
 const BACKGROUND_LAYER_IMAGE_METHOD = 'O';
@@ -571,6 +579,33 @@ export function installOfficialBackgroundController(
     itemsOf(menu, 'wallPaperLiveItems').forEach((item) => prepareItem(item, true));
   }
 
+  /** 原生排完主题格子后只隐藏确定的重复项，把新高度交回原来的收起/展开流程。 */
+  function patchThemeItemsBuilder(menu: UnknownRecord): void {
+    if (patcher.isWrapped(menu, 'showItems')) return;
+    patcher.wrap(menu, 'showItems', original => function (this: UnknownRecord, ...args: unknown[]) {
+      const height = original.apply(this, args);
+      if (this !== menu || !isOfficialBackgroundOn() || typeof height !== 'number'
+        || !isWallpaperMenuThemeTabValue(resolveWallPaperTabGroup(menu)?.SelectedValue ?? 0)) return height;
+      if (!dedupeWallPaperThemeItems(menu, savedChoice())) return height;
+      const count = itemsOf(menu, 'wallPaperItems').filter(item => item.visible === true).length;
+      return Math.ceil(count / WALLPAPER_THEME_GRID.columns) * WALLPAPER_THEME_GRID.rowStep;
+    });
+  }
+
+  /** 保留游戏按配置下标维护的主题格子，只恢复当前页需要的页签。 */
+  function tightenOfficialThemeList(menu: UnknownRecord): void {
+    if (!shouldEnableWallpaperMenuHooks()) return;
+    if (Number(resolveWallPaperTabGroup(menu)?.SelectedValue ?? 0) === 0) ensureWallPaperFactionTagTabsVisible(menu);
+    ensureWallPaperMainTabsVisible(menu);
+  }
+
+  /** 收起或展开排版完成后准备新格子，再把四个页签放回可点击的最上层。 */
+  function afterOfficialListLayout(menu: UnknownRecord): void {
+    if (!shouldEnableWallpaperMenuHooks()) return;
+    prepareAllItems(menu);
+    tightenOfficialThemeList(menu);
+  }
+
   function prepareAllItems(menu: UnknownRecord): void {
     itemsOf(menu, 'wallPaperItems').forEach((item) => prepareItem(item, false));
     itemsOf(menu, 'wallPaperSkinItems').forEach((item) => {
@@ -638,10 +673,10 @@ export function installOfficialBackgroundController(
       return true;
     }
     itemsOf(menu, 'wallPaperItems').forEach((item) => prepareItem(item, false));
+    const currentId = selectedItemId(menu);
     destroySkinPanel(menu);
     menu.wallPaperSkinItems = [];
     callMethod(menu, 'onShowSkinitems');
-    const currentId = selectedItemId(menu);
     callMethod(menu, 'initData');
     if (!menu.usedData) {
       const items = itemsOf(menu, 'wallPaperItems');
@@ -655,7 +690,7 @@ export function installOfficialBackgroundController(
     }
     unlockUsedData(menu.usedData);
     callMethod(menu, 'RefreList');
-    callMethod(menu, 'loadMore');
+    tightenOfficialThemeList(menu);
     prepareAllItems(menu);
     const panel = asRecord(menu.panel);
     if (panel) panel.visible = asRecord(menu.tabGroup)?.SelectedValue === SKIN_TAB_VALUE;
@@ -712,6 +747,11 @@ export function installOfficialBackgroundController(
   }
 
   function applyMenuExtension(menu: UnknownRecord, topMenu: UnknownRecord | null): void {
+    patchThemeItemsBuilder(menu);
+    const cleanupThemeLayout = preserveWallPaperThemeExpansion(
+      menu, patcher, shouldEnableWallpaperMenuHooks, afterOfficialListLayout, asRecord(globalObject.Laya)
+    );
+    if (cleanupThemeLayout) cleanups.push(cleanupThemeLayout);
     // 列表是按整理时的官方背景开关建的，开关变了就按游戏原样重建一次再整理。
     if (preparedMenus.has(menu) && unlockedMenus.has(menu) !== isOfficialBackgroundOn()) restoreMenu(menu);
     if (isOfficialBackgroundOn() && !preparedMenus.has(menu)) unlockMenu(menu);
@@ -735,7 +775,7 @@ export function installOfficialBackgroundController(
     applyMenuExtension(menu, topMenu);
   }
 
-  const WALLPAPER_MENU_INIT_METHODS = ['initData', 'loadMore', 'onShowSkinitems'] as const;
+  const WALLPAPER_MENU_INIT_METHODS = ['initData', 'onShowSkinitems'] as const;
 
   function bindWallPaperMenuInitHooks(menu: UnknownRecord, topMenu: UnknownRecord | null): void {
     if (wallPaperMenuInitHooked.has(menu)) return;

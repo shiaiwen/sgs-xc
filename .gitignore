@@ -3,9 +3,8 @@ dist/
 out/
 release/
 .dev-data/
-# 开发过程临时目录：可乱放草稿与本地摘录，仅保留目录占位文件
-scratch/**
-!scratch/.gitignore
+# 开发过程临时目录：本机草稿与摘录，整目录不入库
+scratch/
 *.log
 .DS_Store
 

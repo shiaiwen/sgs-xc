@@ -40,6 +40,8 @@ interface SecKillSelection {
 
 export interface SecKillSnapshot {
   items: SecKillItem[];
+  /** 是否存在未结束秒杀活动，用于无活动时整块隐藏入口。 */
+  hasActivities: boolean;
   selectedActId: number | null;
   selectedGoodsId: number | null;
 }
@@ -66,6 +68,7 @@ export function installSecKillController(options: SecKillControllerOptions = {})
   const listeners = new Set<(snapshot: SecKillSnapshot) => void>();
   let selected: SecKillSelection | null = null;
   let items: SecKillItem[] = [];
+  let hasActivities = false;
   let stopRefresh: (() => void) | null = null;
   let stopTick: (() => void) | null = null;
   let startTimer: ReturnType<typeof setTimeout> | null = null;
@@ -124,6 +127,7 @@ export function installSecKillController(options: SecKillControllerOptions = {})
   function emit(): void {
     const snapshot: SecKillSnapshot = {
       items,
+      hasActivities,
       selectedActId: selected?.actId ?? null,
       selectedGoodsId: selected?.goodsId ?? null
     };
@@ -148,12 +152,14 @@ export function installSecKillController(options: SecKillControllerOptions = {})
       }
     }
     const now = serverNowMs();
+    let nextHasActivities = false;
     const next: SecKillItem[] = [];
     for (const activity of activities) {
       const actId = Number(activity?.ActID ?? 0);
       const startMs = Number(activity?.BuyTime ?? 0) * 1000;
       const endMs = Number(activity?.BuyEndTime ?? 0) * 1000;
       if (endMs > 0 && endMs <= now) continue;
+      nextHasActivities = true;
       for (const goods of goodsEntries(activity?.GoodsDataDic)) {
         if (isOwnedGenSkin(goods)) continue;  // 已有该武将/皮肤，不显示
         const goodsId = Number(goods?.itemId ?? goods?.ItemId ?? 0);
@@ -183,6 +189,7 @@ export function installSecKillController(options: SecKillControllerOptions = {})
       }
     }
     items = next.filter((item) => !item.disabled);
+    hasActivities = nextHasActivities;
     emit();
   }
 
@@ -282,6 +289,7 @@ export function installSecKillController(options: SecKillControllerOptions = {})
   return {
     getSnapshot: () => ({
       items,
+      hasActivities,
       selectedActId: selected?.actId ?? null,
       selectedGoodsId: selected?.goodsId ?? null
     }),

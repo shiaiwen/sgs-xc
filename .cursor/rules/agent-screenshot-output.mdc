@@ -16,7 +16,7 @@ alwaysApply: true
 
 - 默认目录：`assets\agent-shots\`，不存在则先创建。
 - 文件名带用途，例如 `portal-home-desktop.png`、`portal-home-mobile.png`。
-- 禁止把截图写到仓库内的 `apps\`、`public\` 等路径，避免误提交。
+- 禁止把截图写到仓库内的 `apps\`、`public\`、`scratch\` 等路径，避免误提交。
 
 ## 截完后的动作
 

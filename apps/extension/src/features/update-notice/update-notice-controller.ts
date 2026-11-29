@@ -6,7 +6,7 @@
 
 import type { PlatformAdapter, UpdatePackageRequest } from '../../adapters/platform';
 import type { XiaochaoConfigStore } from '../../config/config-store';
-import { UPDATE_DONE_TOAST_MS } from '../../const/update-reload.ts';
+import { UPDATE_DONE_TOAST_MS, UPDATE_MANIFEST_CHECK_MIN_INTERVAL_MS } from '../../const/update-reload.ts';
 import { showToast } from '../../ui/toast/show-toast.ts';
 import {
   createAutoUpdateCoordinator,
@@ -49,7 +49,8 @@ export interface UpdateNoticeController {
   getSnapshot(): UpdateNoticeSnapshot;
   subscribe(listener: (snapshot: UpdateNoticeSnapshot) => void): () => void;
   start(): void;
-  checkNow(): Promise<UpdateNoticeSnapshot>;
+  /** force 为 true 时忽略最短间隔，供用户点「检查更新」。 */
+  checkNow(force?: boolean): Promise<UpdateNoticeSnapshot>;
   dismissDialog(): void;
   openUpdatePage(): Promise<void>;
   /** 新版已经下好时立刻刷新游戏页；现在刷新会打断玩家就不刷，返回是否刷新了。 */
@@ -92,7 +93,7 @@ function toUpdatePackageRequest(manifest: XiaochaoUpdateManifest): UpdatePackage
   };
 }
 
-/** 创建更新提示控制器（不自动请求；由 install / checkNow 触发）。 */
+/** 创建更新提示控制器：start 时拉一次清单，之后按最短间隔限流；用户点检查可 force。 */
 export function createUpdateNoticeController(
   openExternal: (url: string) => Promise<void>,
   options: UpdateNoticeControllerOptions = {}
@@ -128,6 +129,7 @@ export function createUpdateNoticeController(
   let checking = false;
   let queued = false;
   let latestManifest: XiaochaoUpdateManifest | null = null;
+  let lastRemoteCheckAt = 0;
   let autoAssessment = IDLE_AUTO_UPDATE;
   const cleanups: Array<() => void> = [];
   const waiters: Array<(snapshot: UpdateNoticeSnapshot) => void> = [];
@@ -195,8 +197,10 @@ export function createUpdateNoticeController(
       const raw = await response.json();
       if (disposed) return;
       const manifest = parseUpdateManifest(raw);
-      if (manifest) await applyManifest(manifest);
-      else emit({ ...snapshot, failureMessage: '检查失败' });
+      if (manifest) {
+        lastRemoteCheckAt = Date.now();
+        await applyManifest(manifest);
+      } else emit({ ...snapshot, failureMessage: '检查失败' });
     } catch (error) {
       console.warn('[检查更新] 拉取失败:', error);
       if (!disposed) emit({ ...snapshot, failureMessage: '检查失败' });
@@ -218,22 +222,20 @@ export function createUpdateNoticeController(
           if (latestManifest) emit({ ...snapshotFromManifest(latestManifest), dialogOpen: snapshot.dialogOpen });
         }));
       }
-      const run = () => {
-        void this.checkNow();
+      const maybeCheck = () => {
+        void this.checkNow(false);
       };
       const onVisible = () => {
-        if (document.visibilityState === 'visible') run();
+        if (document.visibilityState === 'visible') maybeCheck();
       };
       document.addEventListener('visibilitychange', onVisible);
-      window.addEventListener('focus', run);
       cleanups.push(() => document.removeEventListener('visibilitychange', onVisible));
-      cleanups.push(() => window.removeEventListener('focus', run));
-      run();
-      const timer = window.setTimeout(run, 8000);
-      cleanups.push(() => window.clearTimeout(timer));
+      void this.checkNow(true);
     },
-    async checkNow() {
+    async checkNow(force = false) {
       if (disposed || options.skipRemoteCheck) return snapshot;
+      const withinCooldown = Date.now() - lastRemoteCheckAt < UPDATE_MANIFEST_CHECK_MIN_INTERVAL_MS;
+      if (!force && withinCooldown && latestManifest) return snapshot;
       if (checking) {
         queued = true;
         return new Promise((resolve) => {

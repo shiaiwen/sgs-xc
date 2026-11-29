@@ -113,6 +113,7 @@ function toggleAll() {
                 @change="updateSetting(setting.key, $event)"
               >
               <span class="xiaochao-block-switch__slider" />
+              <span class="xiaochao-block-switch__state" aria-hidden="true" />
             </label>
           </div>
         </div>

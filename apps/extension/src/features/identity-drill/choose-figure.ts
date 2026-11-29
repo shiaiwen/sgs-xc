@@ -9,6 +9,13 @@ export const CHOOSE_IDENTITY_PLAYER_COUNT = FIGURE_BY_SEAT_ORDER.length;
 
 type UnknownRecord = Record<string, unknown>;
 
+/** 房间座位表：datum 顺序下的账号与等待房 SeatID。 */
+export interface ChooseFigureRoster {
+  clientIds: string[];
+  waitingSeatIds: Array<number | null>;
+  hasWaitingSeatIds: boolean;
+}
+
 /** 房间设置里与自选身份相关的文案。 */
 export const CHOOSE_IDENTITY_MODE_TEXT = /自选身份|身份自选|自选反贼|反贼自选|自选主忠|主忠自选/;
 
@@ -80,15 +87,69 @@ export function figureForChooseIdentityOrder(order: number): number {
  * 表长不是 8，或账号对不上时返回 0，避免把别的模式写成身份。
  */
 export function figureByClientOrder(clientIds: readonly unknown[], clientId: unknown): number {
-  if (clientIds.length !== FIGURE_BY_SEAT_ORDER.length) return 0;
-  const key = normalizeClientId(clientId);
-  if (!key) return 0;
-  const order = clientIds.findIndex((id) => normalizeClientId(id) === key);
-  return figureForChooseIdentityOrder(order);
+  const roster: ChooseFigureRoster = {
+    clientIds: clientIds.map((id) => normalizeChooseFigureClientId(id)),
+    waitingSeatIds: clientIds.map((_, index) => index),
+    hasWaitingSeatIds: false,
+  };
+  return figureForRosterClient(roster, clientId, false);
+}
+
+/** 房间设置里是否开双内奸：仅影响等待房 5 号位模板位。 */
+export function readDoubleNeiJianSetting(setting: UnknownRecord | null): boolean {
+  if (!setting) return false;
+  const raw = setting.DoubleNeiJian ?? setting.doubleNeiJian;
+  return raw === true || raw === 1 || raw === '1';
+}
+
+/**
+ * 自选身份模板位 → Figure。双内奸时 5 号等待位为内奸，否则为反贼。
+ */
+export function figureForChooseFigureSlot(slotIndex: number, doubleNeiJian: boolean): number {
+  if (slotIndex === 4 && doubleNeiJian) return 4;
+  return figureForChooseIdentityOrder(slotIndex);
+}
+
+/**
+ * 用房间名单 + 账号与局内座位对齐，按等待房 SeatID 或 datum 下标取身份。
+ * 进局后排位可能打乱，不能按画面座位号猜。
+ */
+export function figureForRosterClient(
+  roster: ChooseFigureRoster,
+  clientId: unknown,
+  doubleNeiJian: boolean
+): number {
+  const key = normalizeChooseFigureClientId(clientId);
+  if (!key || roster.clientIds.length !== CHOOSE_IDENTITY_PLAYER_COUNT) return 0;
+  const roomIndex = roster.clientIds.findIndex((id) => id === key);
+  if (roomIndex < 0) return 0;
+  const slotIndex = roster.hasWaitingSeatIds
+    ? roster.waitingSeatIds[roomIndex]
+    : roomIndex;
+  if (slotIndex === null || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= CHOOSE_IDENTITY_PLAYER_COUNT) {
+    return 0;
+  }
+  return figureForChooseFigureSlot(slotIndex, doubleNeiJian);
+}
+
+/** 局内八座账号是否都能在同一房单里找到，旁观写身份前必须满足。 */
+export function rosterMatchesGameClients(
+  roster: ChooseFigureRoster,
+  gameClientIds: readonly string[]
+): boolean {
+  const roomIds = roster.clientIds.filter(Boolean);
+  const seatIds = gameClientIds.filter(Boolean);
+  if (roomIds.length !== CHOOSE_IDENTITY_PLAYER_COUNT
+    || seatIds.length !== CHOOSE_IDENTITY_PLAYER_COUNT
+    || new Set(roomIds).size !== CHOOSE_IDENTITY_PLAYER_COUNT
+    || new Set(seatIds).size !== CHOOSE_IDENTITY_PLAYER_COUNT) {
+    return false;
+  }
+  return seatIds.every((id) => roomIds.includes(id));
 }
 
 /** 账号编号统一成字符串再比较，避免数字和字符串对不上。 */
-function normalizeClientId(value: unknown): string {
+export function normalizeChooseFigureClientId(value: unknown): string {
   const id = Number(value);
   return Number.isFinite(id) && id > 0 ? String(id) : '';
 }

@@ -16,7 +16,7 @@ function openPage(): void {
 <template>
   <button
     type="button"
-    class="xiaochao-block-entry xiaochao-others-entry__link"
+    class="xiaochao-block-entry xiaochao-others-entry__link xiaochao-others-entry__nav-item"
     data-tooltip="在浏览器新页面打开自助观星"
     @click="openPage"
   >

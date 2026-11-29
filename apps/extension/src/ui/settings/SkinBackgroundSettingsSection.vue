@@ -57,16 +57,18 @@ function updateSetting(key, event) {
     <BaseDialog
       :open="isOpen"
       title="皮肤与背景"
-      dialog-class="xiaochao-block-dialog"
+      :max-width="276"
+      dialog-class="xiaochao-block-dialog xiaochao-skin-background-dialog"
       @close="isOpen = false"
     >
       <section
         v-for="group in groups"
         :key="group.id"
-        class="xiaochao-block-group"
+        class="xiaochao-block-group xiaochao-skin-background-group"
+        :class="`xiaochao-skin-background-group--${group.id}`"
       >
         <SettingsGroupTitle :title="group.title" />
-        <div class="xiaochao-block-group__grid">
+        <div class="xiaochao-settings-grid xiaochao-display-switch-grid xiaochao-skin-background-switch-grid">
           <template v-for="setting in group.settings" :key="setting.key">
             <div
               v-if="isVisible(setting)"
@@ -86,7 +88,7 @@ function updateSetting(key, event) {
                   @change="updateSetting(setting.key, $event)"
                 >
                 <span class="xiaochao-block-switch__slider" />
-                <span class="xiaochao-block-switch__state" />
+                <span class="xiaochao-block-switch__state" aria-hidden="true" />
               </label>
             </div>
           </template>

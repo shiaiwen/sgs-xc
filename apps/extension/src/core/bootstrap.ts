@@ -69,9 +69,11 @@ import {
 import { installSkinChangeController } from '../features/skin-background/skin-change-controller';
 import { installSkinPaperController } from '../features/skin-background/skin-paper-controller';
 import { installAutoTaskController } from '../features/auto-task';
-// 临时关闭周年庆入口，方便以后恢复。
-// import { installAnniversaryAssistController } from '../features/anniversary-assist';
-// import { setAnniversaryAssistController } from '../features/anniversary-assist/anniversary-assist-registry';
+import { installAnniversaryAssistController } from '../features/anniversary-assist';
+import {
+  registerAnniversaryAssistBootstrap,
+  setAnniversaryAssistController
+} from '../features/anniversary-assist/anniversary-assist-registry';
 import { installDdzShopAutoExchange } from '../features/ddz-shop/ddz-shop-auto-exchange';
 import { installShanhetuController } from '../features/shanhetu';
 import { createPeixiuRouteStore, installExtraAssistController } from '../features/extra-assist';
@@ -152,6 +154,11 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
     configStore,
     storage: pageStorage(),
     onPullSettled: () => syncAccountSession()
+  });
+  registerAnniversaryAssistBootstrap(() => {
+    if (core && configStore.account() !== NO_CONFIG_ACCOUNT && !accountConfigSync.awaitingServer()) {
+      core.startAccountActions();
+    }
   });
   lifecycle.register(() => accountConfigSync.dispose());
   const startupStatus = bindPanelStartupStatus(bootBag);
@@ -262,7 +269,7 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
   // 页面回到前台时补一次账号同步与面板自愈，不再 1s 轮询。
   const onVisibilityChange = () => {
     if (document.visibilityState !== 'visible' || lifecycle.disposed || !core) return;
-    configStore.syncAccount();
+    syncAccountSession();
     accountConfigSync.checkAccount();
     core.mountPanelShell();
   };
@@ -434,17 +441,17 @@ function startXiaochaoCore(
     } catch (error) {
       console.error('[xiaochao] 自动领取初始化失败，面板仍可用', error);
     }
-    // 临时关闭周年庆入口，方便以后恢复。
-    // try {
-    //   const anniversaryAssist = installAnniversaryAssistController(configStore, gameEvents, window);
-    //   setAnniversaryAssistController(anniversaryAssist);
-    //   lifecycle.register(() => {
-    //     anniversaryAssist.dispose();
-    //     setAnniversaryAssistController(null);
-    //   });
-    // } catch (error) {
-    //   console.error('[xiaochao] 周年庆互助初始化失败，面板仍可用', error);
-    // }
+    // 互助有自己的默认关闭开关，不跟随自动领取开启；账号就绪后再装配。
+    try {
+      const anniversaryAssist = installAnniversaryAssistController(configStore, gameEvents, window);
+      setAnniversaryAssistController(anniversaryAssist);
+      lifecycle.register(() => {
+        anniversaryAssist.dispose();
+        setAnniversaryAssistController(null);
+      });
+    } catch (error) {
+      console.error('[xiaochao] 周年庆互助初始化失败，面板仍可用', error);
+    }
     try {
       lifecycle.register(installDdzShopAutoExchange({ cardConfigSource }));
       lifecycle.register(installGiftCodeController({ configStore }));
@@ -559,5 +566,4 @@ const DEFAULT_PANEL_LAYOUT: XiaochaoPanelLayout = {
   width: '250px',
   fontFamily: 'system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Noto Sans SC",Arial,sans-serif'
 };
-
 

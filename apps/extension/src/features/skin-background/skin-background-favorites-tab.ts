@@ -38,6 +38,11 @@ import type { MethodPatcher, PatchableFunction } from '../../runtime/method-patc
 import type { BackgroundFavorite, BackgroundResource, SkinBackgroundStore } from './skin-background-store.ts';
 import { raiseWallpaperSelectedMark } from './wallpaper-selection-marks.ts';
 import {
+  patchFavoriteBgLoadImageForDataUrl,
+  peekFavoriteListThumbDataUrl,
+  resolveFavoriteListThumbDataUrl,
+} from './favorite-list-thumb.ts';
+import {
   asRecord,
   callMethod,
   resolveWallPaperTabGroup,
@@ -71,7 +76,7 @@ export interface FavoritesTabOptions {
   uploadPreview(favorite: BackgroundFavorite): Promise<string>;
   /** 存下上传的文件，加进列表并设为背景。 */
   upload(file: File): Promise<boolean>;
-  /** 从列表删掉一项，上传项连本机文件一起删。 */
+  /** 从列表删掉一项，上传项连服务器文件一起删。 */
   removeFavorite(favorite: BackgroundFavorite): Promise<void>;
 }
 
@@ -181,7 +186,11 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
 
   function ensurePanel(menu: UnknownRecord): UnknownRecord | null {
     const state = stateOf(menu);
-    if (state.panel && state.panel !== menu.panel && !state.panel.destroyed) return state.panel;
+    if (state.panel && state.panel !== menu.panel && !state.panel.destroyed) {
+      // 游戏移除面板但未销毁时，缓存仍有效，重新挂回菜单后才能显示。
+      if (asRecord(state.panel.parent) !== menu) callMethod(menu, 'addChild', state.panel);
+      return state.panel;
+    }
     const nativePanel = asRecord(menu.panel);
     if (typeof nativePanel?.constructor === 'function') panelConstructor = nativePanel.constructor as new () => UnknownRecord;
     const PanelClass = panelConstructor;
@@ -211,13 +220,51 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     return favorite.resource.type === 0 && favorite.resource.url ? favorite.resource.url : favorite.previewUrl;
   }
 
+  /** 列表格子的 Laya 预览：缩略 data URL + 加载补丁，避免大图地址或 CORS 导致图标空白。 */
+  function favoriteThumbLayaLike(): {
+    loader?: { load?: (...args: unknown[]) => unknown };
+    Handler?: { create?: (caller: unknown, method: (...args: unknown[]) => unknown) => unknown };
+    Loader?: { IMAGE?: unknown };
+  } | null {
+    const runtime = laya();
+    if (!runtime) return null;
+    return {
+      loader: asRecord(runtime.loader) as { load?: (...args: unknown[]) => unknown } | undefined,
+      Handler: runtime.Handler as { create?: (caller: unknown, method: (...args: unknown[]) => unknown) => unknown } | undefined,
+      Loader: asRecord(runtime.Loader) as { IMAGE?: unknown } | undefined,
+    };
+  }
+
+  function applyFavoritePreviewThumb(item: UnknownRecord, favorite: BackgroundFavorite): void {
+    const sourceUrl = previewUrl(favorite);
+    if (!sourceUrl) return;
+    const applyDataUrl = (dataUrl: string) => {
+      if (!dataUrl || item.destroyed === true) return;
+      const data = asRecord(item.data);
+      if (!data) return;
+      data.IconURL = dataUrl;
+      // 缓存命中和异步下载统一写数据；updateUI 在节点完成 Draw 后才把图片交给加载器。
+      callMethod(item, 'updateUI');
+    };
+
+    const cached = peekFavoriteListThumbDataUrl(sourceUrl);
+    if (cached) {
+      applyDataUrl(cached);
+      return;
+    }
+    void resolveFavoriteListThumbDataUrl(sourceUrl)
+      .then(applyDataUrl)
+      .catch((error) => {
+        skinTrace('favorite-thumb-failed', { url: sourceUrl, error: String(error) });
+      });
+  }
+
   function textureAlive(texture: unknown): boolean {
     const bitmap = asRecord(asRecord(texture)?.bitmap);
     return Boolean(bitmap) && bitmap!.destroyed !== true && bitmap!._destroyed !== true && bitmap!.released !== true;
   }
 
-  function releasePreview(item: UnknownRecord): void {
-    const background = asRecord(item.bg);
+  function releasePreview(item: UnknownRecord, background = asRecord(item.bg)): void {
     const cropped = background ? previewTextures.get(background) : undefined;
     if (!background || !cropped) return;
     previewTextures.delete(background);
@@ -329,13 +376,15 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     if (typeof nativeUpdate === 'function') {
       item.updateUI = function (this: UnknownRecord, ...args: unknown[]) {
         const background = asRecord(this.bg);
-        if (background) {
-          armPreview(this);
-          callMethod(background, 'size', PREVIEW_WIDTH, PREVIEW_HEIGHT);
-          background.scrollRect = null;
-        }
+        // 原生格子在 Draw 时才创建 bg 等节点。缓存缩略图可同步返回，未绘制时只保留 data，
+        // 等游戏 Draw 后再更新，避免首次有图、再次切页却因空节点异常中断整张列表。
+        if (this.destroyed === true || this.Drawed === false || !this.data || !background) return;
+        patchFavoriteBgLoadImageForDataUrl(background, favoriteThumbLayaLike());
+        armPreview(this);
+        callMethod(background, 'size', PREVIEW_WIDTH, PREVIEW_HEIGHT);
+        background.scrollRect = null;
         const result = (nativeUpdate as PatchableFunction).apply(this, args);
-        if (background) background.visible = true;
+        background.visible = true;
         raiseDeleteButton(this);
         return result;
       };
@@ -343,9 +392,13 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     const nativeDestroy = item.destroy;
     if (typeof nativeDestroy === 'function') {
       item.destroy = function (this: UnknownRecord, ...args: unknown[]) {
-        const result = (nativeDestroy as PatchableFunction).apply(this, args);
-        releasePreview(this);
-        return result;
+        // 先保留 bg 引用；原生 destroy 清空节点后，仍能找到并释放对应的裁切纹理。
+        const background = asRecord(this.bg);
+        try {
+          return (nativeDestroy as PatchableFunction).apply(this, args);
+        } finally {
+          releasePreview(this, background);
+        }
       };
     }
     callMethod(selectButton, 'on', clickEvent, item, choose);
@@ -358,6 +411,7 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       IsUsual: options.isCurrent(favorite),
       canUsed: true
     });
+    if (!options.isUploaded(favorite)) applyFavoritePreviewThumb(item, favorite);
     callMethod(item, 'UpdateSelectedUI');
     const mark = asRecord(item.selectedImg);
     if (mark) {
@@ -503,7 +557,7 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     const data = asRecord(item.data);
     if (!data) return;
     data.IconURL = url;
-    if (asRecord(item.bg)) callMethod(item, 'updateUI');
+    callMethod(item, 'updateUI');
   }
 
   /** 提示文字放在上传格子下面那一行开始的空白里。 */
@@ -538,11 +592,14 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     return hint;
   }
 
-  /** 重建收藏列表。 */
+  /** 先停止旧列表滚动，再重建格子并更新可见区，确保首屏节点在本次刷新中完成 Draw。 */
   function renderList(menu: UnknownRecord): boolean {
     rememberConstructors(menu);
     const panel = ensurePanel(menu);
     if (!panel) return false;
+    const scrollBar = asRecord(panel.vScrollBar);
+    callMethod(scrollBar, 'stopScroll');
+    if (scrollBar) scrollBar.value = 0;
     clearItems(menu);
     const state = stateOf(menu);
     const favorites = store.favorites();
@@ -556,11 +613,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       state.empty = createEmptyHint(panel, favorites.length > 0) ?? undefined;
     }
     state.uploadTile = createUploadTile(panel, listReady ? favorites.length : 0) ?? undefined;
-    callMethod(panel, 'UpdateDrawContent');
-    const scrollBar = asRecord(panel.vScrollBar);
-    callMethod(scrollBar, 'stopScroll');
-    if (scrollBar) scrollBar.value = 0;
     callMethod(panel, 'refresh');
+    callMethod(panel, 'UpdateDrawContent');
     return true;
   }
 
@@ -612,11 +666,13 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
   function layoutAsSkinTab(menu: UnknownRecord): void {
     const group = resolveWallPaperTabGroup(menu);
     if (!group || typeof menu.loadMore !== 'function') return;
+    const selectedDescriptor = Object.getOwnPropertyDescriptor(group, 'SelectedValue');
     Object.defineProperty(group, 'SelectedValue', { configurable: true, value: WALLPAPER_MENU_TAB_SKIN });
     try {
       callMethod(menu, 'loadMore');
     } finally {
-      delete group.SelectedValue;
+      if (selectedDescriptor) Object.defineProperty(group, 'SelectedValue', selectedDescriptor);
+      else delete group.SelectedValue;
     }
   }
 
@@ -642,9 +698,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     if (noSkin && nativePanel) noSkin.visible = false;
     const panel = ensurePanel(menu);
     if (!panel) return false;
-    renderList(menu);
     panel.visible = true;
-    return true;
+    return renderList(menu);
   }
 
   // ---------- 页签 ----------

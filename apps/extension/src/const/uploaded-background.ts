@@ -1,4 +1,4 @@
-/** 上传的图片、视频在小抄背景列表里当作一项收藏，背景地址用这个前缀指向本机存的文件。 */
+/** 上传背景以稳定编号引用服务器文件，读取时兼容旧版本机文件。 */
 export const UPLOADED_BACKGROUND_URL_PREFIX = 'xc-upload:';
 
 /** 上传项的收藏编号前缀。 */
@@ -24,7 +24,7 @@ export const UPLOAD_TILE_FILL = 'rgba(26,22,19,0.6)';
 export const UPLOAD_TILE_BORDER = '#8A7650';
 export const UPLOAD_TILE_TEXT_COLOR = '#DDCF98';
 export const UPLOAD_TILE_PLUS_FONT_SIZE = 28;
-export const UPLOAD_TILE_LABEL = '上传图片/视频';
+export const UPLOAD_TILE_LABEL = '上传（限3个）';
 export const UPLOAD_TILE_LABEL_FONT_SIZE = 12;
 
 /** 上传项的名字取文件名，去掉扩展名。没有文件名时按类型给个默认名。 */

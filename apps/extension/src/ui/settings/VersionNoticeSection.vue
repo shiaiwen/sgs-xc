@@ -61,7 +61,7 @@ async function onVersionClick(): Promise<void> {
   checking.value = true;
   hint.value = '';
   try {
-    const next = await props.updateNoticeController?.checkNow();
+    const next = await props.updateNoticeController?.checkNow(true);
     if (next?.hasUpdate) {
       await props.updateNoticeController?.openUpdatePage();
       if (props.updateNoticeController?.getSnapshot().hasUpdate) return;

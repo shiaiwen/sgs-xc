@@ -22,13 +22,13 @@ import BlockSettingsSection from './settings/BlockSettingsSection.vue';
 import GuanxingEntry from './settings/GuanxingEntry.vue';
 import SkinBackgroundSettingsSection from './settings/SkinBackgroundSettingsSection.vue';
 import AutoTaskSettingsSection from './settings/AutoTaskSettingsSection.vue';
-// 临时关闭周年庆入口，方便以后恢复。
-// import AnniversaryAssistSettingsSection from './settings/AnniversaryAssistSettingsSection.vue';
+import AnniversaryAssistSettingsSection from './settings/AnniversaryAssistSettingsSection.vue';
 import ShanhetuSettingsSection from './settings/ShanhetuSettingsSection.vue';
 import GameAssistSettingsSection from './settings/GameAssistSettingsSection.vue';
 // @ts-expect-error Vue 单文件由项目运行时提供。
 import VersionNoticeSection from './settings/VersionNoticeSection.vue';
 import AuthorTipPortalEntry from './settings/AuthorTipPortalEntry.vue';
+import GameAccountIdEntry from './settings/GameAccountIdEntry.vue';
 // @ts-expect-error Vue 单文件由项目运行时提供。
 import SecKillSection from './settings/SecKillSection.vue';
 // @ts-expect-error Vue 单文件由项目运行时提供。
@@ -770,8 +770,6 @@ function handleResizeStart(event: PointerEvent): void {
         <BlockSettingsSection :config-store="configStore" />
         <SkinBackgroundSettingsSection :config-store="configStore" />
         <AutoTaskSettingsSection :config-store="configStore" />
-        <!-- 临时关闭周年庆入口，方便以后恢复。 -->
-        <!-- <AnniversaryAssistSettingsSection /> -->
       </div>
     </main>
     <main
@@ -784,16 +782,34 @@ function handleResizeStart(event: PointerEvent): void {
         :get-shop-preview="() => shanhetuController?.getShopPreview() ?? []"
         :subscribe-shop-preview="(listener) => shanhetuController?.subscribeShopPreview(listener) ?? (() => {})"
       />
-      <section class="xiaochao-settings-section" aria-label="工具栏">
-        <div class="xiaochao-settings-section__body xiaochao-others-entry__actions">
+      <div class="xiaochao-others-entry__stack" aria-label="工具栏">
+        <SecKillSection
+          v-if="secKillController"
+          :sec-kill-controller="secKillController"
+        />
+        <div class="xiaochao-others-entry__version-row">
           <VersionNoticeSection :update-notice-controller="updateNoticeController" />
-          <SecKillSection v-if="secKillController" :sec-kill-controller="secKillController" />
-          <div class="xiaochao-others-entry__links">
-            <AuthorTipPortalEntry :platform="platform" />
+          <button
+            type="button"
+            class="xiaochao-block-entry xiaochao-others-entry__version-changelog"
+            data-tooltip="在浏览器新页面打开更新日志"
+            @click="openChangelog"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 3h8l5 5v13H7z" />
+              <path d="M15 3v5h5" />
+              <path d="M9 13h6M9 17h4" />
+            </svg>
+            <span>更新日志</span>
+          </button>
+        </div>
+        <AnniversaryAssistSettingsSection />
+        <div class="xiaochao-others-panel-card xiaochao-others-panel-card--nav">
+          <div class="xiaochao-others-entry__nav-list" aria-label="外链入口">
             <GuanxingEntry :platform="platform" />
             <button
               type="button"
-              class="xiaochao-block-entry xiaochao-others-entry__link"
+              class="xiaochao-block-entry xiaochao-others-entry__link xiaochao-others-entry__nav-item"
               data-tooltip="在浏览器新页面打开小抄主页"
               @click="openXiaochaoSite"
             >
@@ -803,30 +819,19 @@ function handleResizeStart(event: PointerEvent): void {
               </svg>
               <span>小抄主页</span>
             </button>
-            <button
-              type="button"
-              class="xiaochao-block-entry xiaochao-others-entry__link"
-              data-tooltip="在浏览器新页面打开更新日志"
-              @click="openChangelog"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M7 3h8l5 5v13H7z" />
-                <path d="M15 3v5h5" />
-                <path d="M9 13h6M9 17h4" />
-              </svg>
-              <span>更新日志</span>
-            </button>
           </div>
-          <button
-            type="button"
-            class="xiaochao-block-entry xiaochao-block-entry--danger"
-            data-tooltip="清除小抄配置和授权缓存"
-            @click="isResetDialogOpen = true"
-          >
-            <span>重置小抄</span>
-          </button>
         </div>
-      </section>
+        <button
+          type="button"
+          class="xiaochao-block-entry xiaochao-block-entry--danger xiaochao-others-entry__reset"
+          data-tooltip="清除小抄配置和授权缓存"
+          @click="isResetDialogOpen = true"
+        >
+          <span>重置小抄</span>
+        </button>
+        <GameAccountIdEntry />
+        <AuthorTipPortalEntry :platform="platform" />
+      </div>
     </main>
     <main
       id="iframe-source"

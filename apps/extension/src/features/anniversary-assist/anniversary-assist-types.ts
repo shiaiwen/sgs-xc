@@ -1,7 +1,10 @@
 export type AnniversaryAssistReadyReport = {
   code: string;
   resetAt: number;
+  observedAt: number;
   used: number;
+  boundUsed: number;
+  receiveLimit: number | null;
   canBind: boolean;
   canReceive: boolean;
 };
@@ -10,6 +13,7 @@ export type AnniversaryAssistReceipt = {
   id: string;
   otherAccountId: string;
   bindTime: number;
+  direction: number;
   missing?: boolean;
 };
 
@@ -43,42 +47,31 @@ export type AnniversaryAssistTotals = {
   pending: number;
 };
 
-export type AnniversaryTransferredRow = {
-  accountId: string;
-  given: number;
-};
-
 export type AnniversaryAssistSyncResponse = {
   ok: boolean;
   job?: AnniversaryAssistJob | null;
   verify?: AnniversaryAssistVerifyItem[];
   totals?: AnniversaryAssistTotals;
-  creditAccountId?: string;
-  creditVersion?: number;
-  selfTransferred?: number;
-  transferredContributions?: AnniversaryTransferredRow[];
   error?: string;
+  participationVersion?: number;
+  acknowledgedReceipts?: string[];
+  rejectedReceipts?: number;
 };
 
 export type AnniversaryAssistStatusResponse = {
   ok: boolean;
   totals?: AnniversaryAssistTotals;
-  selfTransferred?: number;
-  creditAccountId?: string;
-  creditVersion?: number;
-  transferredContributions?: AnniversaryTransferredRow[];
   active?: boolean;
   error?: string;
+  participationVersion?: number;
 };
 
 export type AnniversaryAssistUiStatus = {
   phase: 'idle' | 'syncing' | 'binding' | 'verifying' | 'error';
   message: string;
   totals: AnniversaryAssistTotals;
-  selfTransferred: number;
-  creditAccountId: string;
-  transferredContributions: AnniversaryTransferredRow[];
   todayUsed: string;
   activityOpen: boolean;
   enabled: boolean;
+  activityEnded?: boolean;
 };
