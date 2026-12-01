@@ -3,6 +3,7 @@
  * 面板 Tab、显示开关、屏蔽项、皮肤、自动任务、山河图、辅助功能等均在此登记。
  */
 
+import { DDZ_AUTO_EXCHANGE_ID_LIMIT, DDZ_AUTO_EXCHANGE_STORAGE_KEY } from '../const/ddz-shop.ts';
 import type { XiaochaoPanelTabId } from '../ui/panel/panel-model';
 
 /** 持久化文档版本号；读写时不一致会整份按 schema 回写。 */
@@ -86,6 +87,8 @@ export interface XiaochaoConfig {
   'anniversaryAssist.enabled': boolean | 'leaving';
   /** 为 false 时不拉远程版本；油猴为 true 时检测到新版会自动打开脚本安装页。 */
   'update.autoUpdateEnabled': boolean;
+  /** 斗地主商店里勾过自动兑换的商品编号，跟着账号配置上传。 */
+  'ddzShop.autoExchangeIds': number[];
 }
 
 export type XiaochaoConfigKey = keyof XiaochaoConfig;
@@ -288,6 +291,24 @@ export const CONFIG_SCHEMA: {
     },
   },
   'update.autoUpdateEnabled': booleanDefinition(true),
+  'ddzShop.autoExchangeIds': {
+    defaultValue: [],
+    previousStorageKey: DDZ_AUTO_EXCHANGE_STORAGE_KEY,
+    parse(value) {
+      if (!Array.isArray(value)) return undefined;
+      const ids: number[] = [];
+      const seen = new Set<number>();
+      for (const item of value) {
+        const id = Math.floor(Number(item));
+        if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+        if (ids.length >= DDZ_AUTO_EXCHANGE_ID_LIMIT) break;
+      }
+      ids.sort((left, right) => left - right);
+      return ids;
+    }
+  },
 };
 
 /** 按 schema 生成一份默认配置。 */

@@ -2,15 +2,28 @@
  * 右停靠时压缩游戏画布区域；解除停靠后恢复全宽。
  */
 
+interface CanvasHostInlineSize {
+  id: string;
+  width: string;
+  widthPriority: string;
+  maxWidth: string;
+  maxWidthPriority: string;
+}
+
 interface DockingSnapshot {
   padding: unknown;
   backgroundWidth: string;
   backgroundWidthPriority: string;
+  /** 停靠前画布容器自己的行内宽。还画面时必须写回去，否则最小化后大厅仍停在让出侧栏的宽度。 */
+  canvasHosts: CanvasHostInlineSize[];
   layaBrowser: object | undefined;
   layaClientWidthDescriptor: PropertyDescriptor | undefined;
   /** 原始 clientWidth getter，扣除侧栏时以它为基数。 */
   originalClientWidthGet: (() => number) | undefined;
 }
+
+/** 停靠时会被写成定宽的画布容器。游戏按这些节点的宽度排大厅，不能只改记录。 */
+const DOCKED_CANVAS_HOST_IDS = ['layaContainer', 'laya_container', 'GameDiv'] as const;
 
 let dockingSnapshot: DockingSnapshot | undefined;
 let reservedPanelWidth = 0;
@@ -29,9 +42,14 @@ export function isXiaochaoDockResizeNotify(): boolean {
   return notifyingResize;
 }
 
-/** 缩小游戏视口，并让 Laya 使用扣除侧栏后的宽度重新排版。 */
+/** 缩小游戏视口，并让 Laya 使用扣除侧栏后的宽度重新排版。宽度为 0 时把画面还回去。 */
 export function reserveGameAreaForDockedPanel(panelWidth: number): void {
   const nextPanelWidth = Math.max(0, Math.round(panelWidth));
+  // 折叠胶囊不占位。先还画面，避免只把记录改成 0、游戏仍留着上一次让出的宽度。
+  if (nextPanelWidth <= 0) {
+    restoreFullGameArea();
+    return;
+  }
   const panelWidthChanged = nextPanelWidth !== reservedPanelWidth;
   reservedPanelWidth = nextPanelWidth;
   const gameBackground = document.getElementById('bgDiv');
@@ -49,6 +67,7 @@ export function reserveGameAreaForDockedPanel(panelWidth: number): void {
       padding: (window as any).padding,
       backgroundWidth: gameBackground?.style.getPropertyValue('width') || '',
       backgroundWidthPriority: gameBackground?.style.getPropertyPriority('width') || '',
+      canvasHosts: captureCanvasHostInlineSize(),
       layaBrowser,
       layaClientWidthDescriptor: descriptor,
       originalClientWidthGet: originalGet
@@ -66,26 +85,34 @@ export function reserveGameAreaForDockedPanel(panelWidth: number): void {
   startDockKeepalive();
 }
 
-/** 脱离、折叠或卸载小抄时恢复 Laya 原始视口 getter 与背景宽度。 */
+/** 脱离、折叠或卸载小抄时恢复 Laya 原始视口 getter、背景宽度和画布容器行内宽。 */
 export function restoreFullGameArea(): void {
   teardownDockGuards();
-  if (!dockingSnapshot) return;
   const snapshot = dockingSnapshot;
+  const dockClassOn = document.documentElement.classList.contains('xiaochao-game-viewport--docked');
+  // 没停靠过就不要动游戏自己的宽度。停靠标记还在但快照丢了时，仍要把定宽清掉。
+  if (!snapshot && !dockClassOn) return;
   dockingSnapshot = undefined;
   reservedPanelWidth = 0;
   lastNotifiedPanelWidth = -1;
   lastNotifiedGameWidth = -1;
 
-  if (snapshot.layaBrowser && snapshot.layaClientWidthDescriptor) {
+  // 先拆掉定宽，再还 clientWidth。游戏读容器宽度，行内宽度留着的话大厅仍会空出右侧。
+  restoreCanvasHostInlineSize(snapshot?.canvasHosts ?? []);
+  if (snapshot?.layaBrowser && snapshot.layaClientWidthDescriptor) {
     Object.defineProperty(
       snapshot.layaBrowser,
       'clientWidth',
       snapshot.layaClientWidthDescriptor
     );
   }
-  (window as any).padding = snapshot.padding;
+  if (snapshot) {
+    (window as any).padding = snapshot.padding;
+  } else if (typeof (window as any).padding === 'number') {
+    (window as any).padding = 0;
+  }
   const gameBackground = document.getElementById('bgDiv');
-  if (snapshot.backgroundWidth) {
+  if (snapshot?.backgroundWidth) {
     gameBackground?.style.setProperty(
       'width',
       snapshot.backgroundWidth,
@@ -228,10 +255,47 @@ function enforceBgDivWidth(gameBackground: HTMLElement): void {
   gameBackground.style.setProperty('width', expected, 'important');
 }
 
+/** 记下停靠前各画布容器的行内宽，后面还画面时按这份写回。 */
+function captureCanvasHostInlineSize(): CanvasHostInlineSize[] {
+  return DOCKED_CANVAS_HOST_IDS.map((id) => {
+    const el = document.getElementById(id);
+    return {
+      id,
+      width: el?.style.getPropertyValue('width') || '',
+      widthPriority: el?.style.getPropertyPriority('width') || '',
+      maxWidth: el?.style.getPropertyValue('max-width') || '',
+      maxWidthPriority: el?.style.getPropertyPriority('max-width') || ''
+    };
+  });
+}
+
+/** 把画布容器行内宽还成停靠前的值。停靠后才出现的容器没有旧值，直接清掉我们写上的定宽。 */
+function restoreCanvasHostInlineSize(hosts: CanvasHostInlineSize[]): void {
+  const recorded = new Map(hosts.map((host) => [host.id, host]));
+  for (const id of DOCKED_CANVAS_HOST_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const previous = recorded.get(id);
+    restoreInlineSize(el, 'width', previous?.width || '', previous?.widthPriority || '');
+    restoreInlineSize(el, 'max-width', previous?.maxWidth || '', previous?.maxWidthPriority || '');
+  }
+}
+
+/** 有旧值就写回，没有就去掉属性，避免 important 定宽继续占住右侧。 */
+function restoreInlineSize(
+  el: HTMLElement,
+  property: 'width' | 'max-width',
+  value: string,
+  priority: string
+): void {
+  if (value) el.style.setProperty(property, value, priority);
+  else el.style.removeProperty(property);
+}
+
 function enforceGameCanvasHostWidth(gameWidth: number): void {
   const expected = `${gameWidth}px`;
   // 只收 DOM 容器；canvas 宽高交给 Laya.stage.setScreenSize（由 clientWidth override + resize 驱动）。
-  for (const id of ['layaContainer', 'laya_container', 'GameDiv']) {
+  for (const id of DOCKED_CANVAS_HOST_IDS) {
     const el = document.getElementById(id);
     if (!el) continue;
     if (el.style.getPropertyValue('width').trim() !== expected) {

@@ -6,7 +6,8 @@
  */
 
 import type { PlatformAdapter } from '../adapters/platform';
-import { currentGameAccountId, safeAccountKeyPart } from '../features/skin-background/skin-runtime.ts';
+import { DDZ_AUTO_EXCHANGE_STORAGE_KEY } from '../const/ddz-shop.ts';
+import { currentGameAccountId, safeAccountKeyPart, storageKeyForAccount } from '../features/skin-background/skin-runtime.ts';
 import {
   CONFIG_DOCUMENT_VERSION,
   CONFIG_SCHEMA,
@@ -76,6 +77,17 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
         shouldPersist = true;
       }
 
+      // 商店勾选以前只写在本页，账号配置里还没有这项时搬进来，随后由同步上传。
+      let legacyExchangeKey = '';
+      if (!Object.prototype.hasOwnProperty.call(source, 'ddzShop.autoExchangeIds')) {
+        const legacy = readLegacyDdzAutoExchangeIds(accountId);
+        if (legacy) {
+          source['ddzShop.autoExchangeIds'] = legacy.ids;
+          legacyExchangeKey = legacy.key;
+          shouldPersist = true;
+        }
+      }
+
       for (const key of Object.keys(CONFIG_SCHEMA) as XiaochaoConfigKey[]) {
         const candidate: unknown = source[key as string];
         const parsed = CONFIG_SCHEMA[key].parse(candidate);
@@ -84,7 +96,17 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
         else if (candidate !== undefined) shouldPersist = true;
       }
 
-      if (shouldPersist) this.write(defaults);
+      if (shouldPersist) {
+        this.write(defaults);
+        // 已经写进账号配置后删掉旧键，避免以后空配置又被旧勾选填回来。
+        if (legacyExchangeKey) {
+          try {
+            localStorage.removeItem(legacyExchangeKey);
+          } catch {
+            // 页面禁掉存储时，下次读到旧键还会再搬一次。
+          }
+        }
+      }
       return defaults;
     },
     write(config) {
@@ -102,6 +124,24 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
       platform.removeSetting(accountConfigStorageKey(accountId));
     }
   };
+}
+
+/** 读本页里这个账号以前勾过的商店商品。没有或不是列表时返回空。 */
+function readLegacyDdzAutoExchangeIds(accountId: string): { key: string; ids: number[] } | null {
+  const key = storageKeyForAccount(DDZ_AUTO_EXCHANGE_STORAGE_KEY, accountId);
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const ids = CONFIG_SCHEMA['ddzShop.autoExchangeIds'].parse(JSON.parse(raw));
+    return ids?.length ? { key, ids } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 解析整份配置文档；JSON/结构损坏时返回 undefined，由上层回退默认。 */

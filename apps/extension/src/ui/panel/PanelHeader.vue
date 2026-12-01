@@ -1,7 +1,7 @@
 <script setup>
 /**
- * 面板标题栏：左侧插槽展示回合/出杀等状态，右侧折叠按钮。
- * pointerdown 冒泡给父级启动拖拽；折叠按钮自身 stop 以免误拖。
+ * 面板标题栏：左侧插槽展示回合/出杀等状态，右侧停靠与折叠按钮。
+ * pointerdown 冒泡给父级启动拖拽；按钮自身 stop 以免误拖。
  */
 defineProps({
   collapsed: {
@@ -27,10 +27,17 @@ defineEmits(['toggle', 'drag-start', 'toggle-dock']);
       v-if="!collapsed"
       type="button"
       class="xc-frame-dock-button"
+      :aria-label="dockedRight ? '取消停靠' : '停靠右侧'"
+      :aria-pressed="String(dockedRight)"
+      :data-tooltip="dockedRight ? '取消停靠' : '停靠右侧'"
       @pointerdown.stop
       @click="$emit('toggle-dock')"
     >
-      {{ dockedRight ? '取消停靠' : '停靠右侧' }}
+      <span
+        class="xc-frame-dock-button__icon"
+        :class="dockedRight ? 'xc-frame-dock-button__icon--left' : 'xc-frame-dock-button__icon--right'"
+        aria-hidden="true"
+      />
     </button>
     <button
       type="button"

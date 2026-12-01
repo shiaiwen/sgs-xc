@@ -1,6 +1,7 @@
-/** 斗地主与单骑无双商店：只为指定限购商品提供按账号自动兑换。 */
+/** 斗地主与单骑无双商店：只为指定限购商品提供按账号自动兑换。勾选写进账号配置，随账号同步。 */
 
 import type { CardConfigSource } from '../../adapters/card-config-source.ts';
+import type { XiaochaoConfigStore } from '../../config/config-store.ts';
 import {
   createLayaObjectLocator,
   type LayaObjectLocator,
@@ -9,10 +10,8 @@ import {
 import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { everyInterval } from '../../runtime/shared-ticker.ts';
-import { storageKeyForAccount } from '../skin-background/skin-runtime.ts';
 
 type RecordLike = Record<string, unknown>;
-type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 
 interface PendingExchange {
   id: number;
@@ -23,8 +22,6 @@ interface PendingExchange {
   balanceUpdated: boolean;
 }
 
-/** 新键避免旧版“任意限购商品”的勾选在收窄范围后继续自动兑换。 */
-const STORAGE_KEY = 'XC_DDZ_AUTO_EXCHANGE_TARGETED';
 const POLL_MS = 5_000;
 const REQUEST_COOLDOWN_MS = 15_000;
 const SHOP_WINDOW = 'DdzShopWindow';
@@ -75,14 +72,15 @@ function beijingClock(now = Date.now()): { day: string; weekday: number; hour: n
 export interface DdzShopAutoExchangeOptions {
   globalObject?: LayaRuntimeWindow;
   locator?: LayaObjectLocator;
-  storage?: StorageLike;
   cardConfigSource: Pick<CardConfigSource, 'getDdzShopCurrencyGoodsId'>;
+  /** 勾选存在这里，账号同步会把它和其他开关一起上传。 */
+  configStore: XiaochaoConfigStore;
 }
 
 export function installDdzShopAutoExchange(options: DdzShopAutoExchangeOptions): () => void {
   const globalObject = options.globalObject ?? (window as LayaRuntimeWindow);
   const locator = options.locator ?? createLayaObjectLocator(globalObject);
-  const storage = options.storage ?? globalObject.localStorage;
+  const configStore = options.configStore;
   const patcher = createMethodPatcher();
   const checkboxes = new Map<RecordLike, { view: RecordLike; sprite: RecordLike }>();
   let owner = '';
@@ -98,19 +96,17 @@ export function installDdzShopAutoExchange(options: DdzShopAutoExchangeOptions):
   let listeners: Array<() => void> = [];
   let disposed = false;
 
-  function readSelected(account: string): Set<number> {
-    try {
-      const saved = JSON.parse(storage?.getItem(storageKeyForAccount(STORAGE_KEY, account)) || '[]');
-      return new Set(Array.isArray(saved) ? saved.map(number).filter((id) => Number.isSafeInteger(id) && id > 0) : []);
-    } catch {
-      return new Set();
-    }
+  /** 从账号配置读勾选。还没登录时配置是空的，不会把上一个号的勾选留下来。 */
+  function readSelected(): Set<number> {
+    return new Set(configStore.get('ddzShop.autoExchangeIds'));
   }
 
-  function saveSelected(): void {
+  /** 把当前勾选写回账号配置。排序后内容没变就不会再触发同步。 */
+  function saveSelected(ids: ReadonlySet<number>): void {
     if (!owner) return;
+    const next = [...ids].sort((left, right) => left - right);
     try {
-      storage?.setItem(storageKeyForAccount(STORAGE_KEY, owner), JSON.stringify([...selected]));
+      configStore.set('ddzShop.autoExchangeIds', next);
     } catch (error) {
       console.warn('[商店自动兑换] 保存勾选失败:', error);
     }
@@ -146,7 +142,7 @@ export function installDdzShopAutoExchange(options: DdzShopAutoExchangeOptions):
     owner = account;
     manager = nextManager;
     proxy = nextProxy;
-    selected = account ? readSelected(account) : new Set();
+    selected = account ? readSelected() : new Set();
     readyDay = requestedDay = '';
     lastRequestAt = 0;
     mondayRefreshDay = '';
@@ -254,15 +250,12 @@ export function installDdzShopAutoExchange(options: DdzShopAutoExchangeOptions):
       const info = record(item.limitInfo);
       if (!item.goodsinfo || !isTargetItem(info, record(item.goodsinfo)?.name) || !owner) return;
       const id = number(info?.ItemID);
-      if (selected.has(id)) selected.delete(id);
-      else selected.add(id);
-      saveSelected();
-      failed.delete(id);
-      if (selected.has(id)) {
-        if (readyDay !== beijingClock().day) requestList();
-        else runExchange();
-      }
-      renderShop(view);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
+      const next = readSelected();
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      // 写入账号配置后由订阅刷新勾选和兑换，这里不再直接发请求。
+      saveSelected(next);
     });
     // 商品是 DrawSprite，没有 addChild。和商品共用 shopView 的坐标系。
     view.addChild(sprite);
@@ -350,10 +343,23 @@ export function installDdzShopAutoExchange(options: DdzShopAutoExchangeOptions):
     runExchange();
   }
 
+  const stopConfigWatch = configStore.subscribe('ddzShop.autoExchangeIds', (detail) => {
+    if (disposed) return;
+    const next = new Set(detail.value);
+    for (const id of next) if (!selected.has(id)) failed.delete(id);
+    selected = next;
+    const shopWindow = locator.window(SHOP_WINDOW);
+    renderShop(record(shopWindow?.shopView));
+    if (!selected.size) return;
+    if (readyDay !== beijingClock().day) requestList();
+    else runExchange();
+  });
+
   const stopPolling = everyInterval('斗地主商店自动兑换', POLL_MS, tick, {}, globalObject);
   tick();
   return () => {
     disposed = true;
+    stopConfigWatch();
     stopPolling();
     listeners.forEach((stop) => stop());
     patcher.restoreAll();

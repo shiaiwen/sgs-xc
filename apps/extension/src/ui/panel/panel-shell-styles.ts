@@ -4,6 +4,7 @@
  */
 
 import { DOCK_COLLAPSED_PANEL_HEIGHT, DOCK_COLLAPSED_PANEL_WIDTH, EXPANDED_PANEL_MAX_WIDTH, EXPANDED_PANEL_MIN_WIDTH } from '../../const/panel-dock';
+import alibabaIconfontUrl from './assets/alibaba-iconfont-dock.woff?inline';
 
 export const PANEL_SHELL_STYLE_ID = 'xiaochao-vue-panel-shell-style';
 
@@ -18,6 +19,11 @@ const COLLAPSED_PANEL_RADIUS = DOCK_COLLAPSED_PANEL_HEIGHT / 2;
  * 表现为打包后开关退回原生 checkbox、滑块只剩白点。
  */
 const PANEL_SHELL_CSS_SOURCE = `
+@font-face {
+  font-family: 'xc-alibaba-iconfont';
+  src: url('${alibabaIconfontUrl}') format('woff');
+  font-display: block;
+}
 #xiaochao-app {
   pointer-events: none;
 }
@@ -459,7 +465,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
   align-items: stretch;
 }
 /* 通用入口按钮写在后面，会给这一行补上上下外边距并把最小高度改短。
-   选择器必须盖过那条规则，并用固定高度把两个按钮锁成一样高。 */
+   选择器必须盖过那条规则，并用固定高度把两个按钮锁成一样高。
+   左右内边距只留 2px，版本号才能在窄面板里保持一行。 */
 #createIframe .xiaochao-others-entry__version-row > .xiaochao-block-entry {
   box-sizing: border-box;
   width: 100%;
@@ -467,11 +474,12 @@ html.xiaochao-game-viewport--docked #GameDiv {
   min-height: 32px;
   max-height: 32px;
   margin: 0;
-  padding: 0 8px;
+  padding: 0 2px;
   align-self: stretch;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 3px;
+  white-space: nowrap;
   border: 1px solid rgba(242, 222, 156, .32);
   border-radius: 6px;
   background: rgba(57, 47, 34, .62);
@@ -484,9 +492,13 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xiaochao-others-entry__version-row > .xiaochao-version-entry {
   justify-content: flex-start;
 }
+#createIframe .xiaochao-others-entry__version-row > .xiaochao-block-entry span {
+  min-width: 0;
+  white-space: nowrap;
+}
 #createIframe .xiaochao-others-entry__version-row > .xiaochao-block-entry svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   flex: 0 0 auto;
   fill: none;
   stroke: currentColor;
@@ -548,16 +560,19 @@ html.xiaochao-game-viewport--docked #GameDiv {
   color: #ffe8ec;
   font-size: 12px;
 }
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset {
+#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset,
+#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row {
   width: 100%;
-  min-height: 30px;
   margin: 0;
-  padding: 4px 8px;
-  justify-content: center;
   border: none;
   border-radius: 6px;
   background: transparent;
   box-shadow: none;
+}
+#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset {
+  min-height: 30px;
+  padding: 4px 8px;
+  justify-content: center;
   color: rgba(232, 196, 182, .9);
   font-size: 12px;
   text-decoration: underline;
@@ -781,16 +796,31 @@ html.xiaochao-game-viewport--docked #GameDiv {
 }
 #createIframe .xc-frame-dock-button {
   flex: 0 0 auto;
-  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   margin: 0 3px;
-  padding: 0 6px;
-  white-space: nowrap;
+  padding: 0;
   border: 1px solid #8a7650;
   border-radius: 4px;
   background: #30271c;
   color: #f2de9c;
-  font: 11px/1.2 var(--xc-font-ui);
   cursor: pointer;
+}
+#createIframe .xc-frame-dock-button__icon {
+  font-family: 'xc-alibaba-iconfont';
+  font-size: 20px;
+  font-style: normal;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+}
+#createIframe .xc-frame-dock-button__icon--right::before {
+  content: '\\e720';
+}
+#createIframe .xc-frame-dock-button__icon--left::before {
+  content: '\\e71f';
 }
 #createIframe .xc-frame-dock-button:hover {
   background: #4a3b26;
@@ -1765,12 +1795,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row {
   display: block;
-  width: 100%;
   min-height: 24px;
-  margin: 0;
   padding: 2px 4px 0;
-  border: none;
-  background: transparent;
   color: rgba(214, 197, 156, .72);
   font-size: 11px;
   text-align: center;
@@ -1783,6 +1809,11 @@ html.xiaochao-game-viewport--docked #GameDiv {
   color: #f2de9c;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  transition: color .15s ease;
+}
+#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row:hover,
+#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row:hover .xiaochao-game-user-id-row__value {
+  color: #ffe3d4;
 }
 #createIframe .xiaochao-others-entry__stack > .xiaochao-others-fold-trigger {
   width: 100%;

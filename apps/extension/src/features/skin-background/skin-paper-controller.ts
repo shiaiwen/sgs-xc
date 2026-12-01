@@ -1507,6 +1507,7 @@ export function installSkinPaperController(
   // 服务器上较新的背景写进本机后，背景、收藏列表和勾都按新存的内容来。背景被别处清掉时换回游戏自己的。
   unsubscribes.push(onSkinBackgroundSynced((accountId) => {
     if (accountId !== paperAccountId()) return;
+    store.invalidateCache();
     if (!String(store.loadResource().url || '').trim() && renderer.hasBackground()) renderer.clearBackground(false);
     favoritesTab.refreshList();
     refreshChangeSkinWindow();

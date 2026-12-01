@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
 <template>
   <button
     type="button"
-    class="xiaochao-game-user-id-row"
+    class="xiaochao-block-entry xiaochao-game-user-id-row"
     :data-tooltip="entryTooltip"
     @click="copyGameUserId"
   >

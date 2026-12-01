@@ -39,6 +39,8 @@ const FAVORITES_SUFFIX = '::XC_SKIN_BACKGROUND_FAVORITES';
 
 /** 当前皮肤背景与收藏按账号持久化，键为 `<userID>::paperRes` 与 `::XC_SKIN_BACKGROUND_FAVORITES`。 */
 export interface SkinBackgroundStore {
+  /** 账号同步写入本机后，丢弃当前实例读到的旧背景和收藏。 */
+  invalidateCache(): void;
   loadResource(): Partial<BackgroundResource>;
   saveResource(resource: BackgroundResource): void;
   clearResource(): void;
@@ -165,6 +167,10 @@ export function createSkinBackgroundStore(
   }
 
   return {
+    invalidateCache() {
+      resourceCache = null;
+      favoritesCache = null;
+    },
     loadResource() {
       const accountId = resolveAccountId();
       if (resourceCache && resourceCache.accountId === accountId) return resourceCache.resource;

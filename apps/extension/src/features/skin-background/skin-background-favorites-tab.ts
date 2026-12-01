@@ -93,6 +93,8 @@ export interface FavoritesTab {
 interface MenuState {
   panel?: UnknownRecord;
   items: UnknownRecord[];
+  renderedFavorites?: BackgroundFavorite[];
+  renderedPanel?: UnknownRecord;
   empty?: UnknownRecord;
   uploadTile?: UnknownRecord;
   loadMoreVisibility?: { text: unknown; background: unknown };
@@ -177,6 +179,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
 
   function clearItems(menu: UnknownRecord): void {
     const state = stateOf(menu);
+    state.renderedFavorites = undefined;
+    state.renderedPanel = undefined;
     state.items.splice(0).forEach((item) => callMethod(item, 'destroy', true));
     callMethod(state.empty, 'destroy', true);
     state.empty = undefined;
@@ -217,7 +221,7 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
 
   function previewUrl(favorite: BackgroundFavorite): string {
     if (options.isUploaded(favorite)) return '';
-    return favorite.resource.type === 0 && favorite.resource.url ? favorite.resource.url : favorite.previewUrl;
+    return favorite.previewUrl || favorite.resource.url;
   }
 
   /** 列表格子的 Laya 预览：缩略 data URL + 加载补丁，避免大图地址或 CORS 导致图标空白。 */
@@ -256,6 +260,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       .then(applyDataUrl)
       .catch((error) => {
         skinTrace('favorite-thumb-failed', { url: sourceUrl, error: String(error) });
+        // 下载或缩图失败时仍让游戏试原地址，避免格子一直空着。
+        applyDataUrl(sourceUrl);
       });
   }
 
@@ -407,7 +413,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       ID: -(index + 1),
       SkinID: Number(favorite.skinId) || 0,
       Name: options.isUploaded(favorite) ? fitSkinFavoriteName(favorite.name) : favorite.name,
-      IconURL: previewUrl(favorite),
+      // 缩略图没准备好时先画文字，异步完成后再补图；不让游戏先加载整张原图。
+      IconURL: peekFavoriteListThumbDataUrl(previewUrl(favorite)),
       IsUsual: options.isCurrent(favorite),
       canUsed: true
     });
@@ -592,17 +599,24 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     return hint;
   }
 
-  /** 先停止旧列表滚动，再重建格子并更新可见区，确保首屏节点在本次刷新中完成 Draw。 */
+  /** 收藏没变时保留格子和滚动位置；变化后再重建并更新可见区。 */
   function renderList(menu: UnknownRecord): boolean {
     rememberConstructors(menu);
     const panel = ensurePanel(menu);
     if (!panel) return false;
+    const state = stateOf(menu);
+    const favorites = store.favorites();
+    if (state.renderedFavorites === favorites && state.renderedPanel === panel
+      && state.uploadTile && state.uploadTile.destroyed !== true
+      && state.items.length === (favorites.length > 0 && itemConstructor ? favorites.length : 0)
+      && state.items.every((item) => item.destroyed !== true)) {
+      state.items.forEach((item) => callMethod(item, 'UpdateSelectedUI'));
+      return true;
+    }
     const scrollBar = asRecord(panel.vScrollBar);
     callMethod(scrollBar, 'stopScroll');
     if (scrollBar) scrollBar.value = 0;
     clearItems(menu);
-    const state = stateOf(menu);
-    const favorites = store.favorites();
     const listReady = favorites.length > 0 && Boolean(itemConstructor);
     if (listReady) {
       favorites.forEach((favorite, index) => {
@@ -613,6 +627,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       state.empty = createEmptyHint(panel, favorites.length > 0) ?? undefined;
     }
     state.uploadTile = createUploadTile(panel, listReady ? favorites.length : 0) ?? undefined;
+    state.renderedFavorites = favorites;
+    state.renderedPanel = panel;
     callMethod(panel, 'refresh');
     callMethod(panel, 'UpdateDrawContent');
     return true;

@@ -453,7 +453,7 @@ function startXiaochaoCore(
       console.error('[xiaochao] 周年庆互助初始化失败，面板仍可用', error);
     }
     try {
-      lifecycle.register(installDdzShopAutoExchange({ cardConfigSource }));
+      lifecycle.register(installDdzShopAutoExchange({ cardConfigSource, configStore }));
       lifecycle.register(installGiftCodeController({ configStore }));
       const autoHg = installAutoHgController(configStore, { gameEvents });
       lifecycle.register(autoHg.dispose);

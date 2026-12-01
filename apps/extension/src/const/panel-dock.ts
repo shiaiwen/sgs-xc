@@ -1,4 +1,4 @@
-/** 折叠成胶囊时的宽度。停靠后折叠成右上角小条时，游戏也让出这么宽。 */
+/** 折叠成胶囊时的宽度。停靠后折叠不再让出这块宽度，胶囊盖在画面上。 */
 export const DOCK_COLLAPSED_PANEL_WIDTH = 72;
 
 /** 折叠成胶囊时的高度，悬浮和停靠都用这个。 */
@@ -14,14 +14,15 @@ export const DOCK_EXPANDED_RESERVE_MIN_WIDTH = 160;
 /** 展开宽度都读不到时，按默认侧栏宽度让出。 */
 export const DOCK_RESERVE_FALLBACK_WIDTH = EXPANDED_PANEL_MAX_WIDTH;
 
-/** 停靠且已折叠时让出折叠宽度。展开宽度只在贴边展开时使用。 */
+/** 停靠且已折叠时不让出宽度。展开宽度只在贴边展开时使用。 */
 export function resolveDockedReserveWidth(input: {
   collapsed: boolean;
   ownedWidth: number;
   expandedWidth: number;
   rectWidth: number;
 }): number {
-  if (input.collapsed) return DOCK_COLLAPSED_PANEL_WIDTH;
+  // 贴右后点最小化，游戏铺满整屏，胶囊不再把右边空出一条。
+  if (input.collapsed) return 0;
   const solid = [input.ownedWidth, input.expandedWidth].filter(
     (width) => Number.isFinite(width) && width >= DOCK_EXPANDED_RESERVE_MIN_WIDTH
   );

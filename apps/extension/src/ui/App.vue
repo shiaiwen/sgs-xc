@@ -558,7 +558,7 @@ function revealDockedPanelWhenGameReady(shell: HTMLElement): void {
   }, 200);
 }
 
-/** 停靠且已折叠时让出折叠宽度。贴边展开时才用展开宽度。 */
+/** 停靠且已折叠时不让出宽度。贴边展开时才用展开宽度。 */
 function resolveDockReserveWidth(shell: HTMLElement): number {
   const owned = Number.parseFloat(getOwnedPanelLayoutValue(shell, 'width') || '');
   const expanded = Number.parseFloat(String(expandedWidth || ''));

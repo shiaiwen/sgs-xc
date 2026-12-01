@@ -1,19 +1,32 @@
 /**
  * 小抄背景列表缩略图。
  * 格子不能直接塞全图，也不能只靠经常打不开的大图地址。
- * 做法：优先试大图地址，否则下载全图，缩小后转成 data URL。
+ * 下载预览图，缩到列表格子所需大小后转成 data URL。
  */
 
-const STATIC_DIR = '/big/static/';
-const BIG_SKIN_DIR = '/big/bigSkin/';
-/** 缩略图最长边不超过 784×476，jpeg 质量 0.82。 */
-const THUMB_MAX_WIDTH = 784;
-const THUMB_MAX_HEIGHT = 476;
-const THUMB_JPEG_QUALITY = 0.82;
+/** 95×40 格子保留两倍分辨率，避免每个格子再解码一张大图。 */
+const THUMB_MAX_WIDTH = 190;
+const THUMB_MAX_HEIGHT = 80;
+const THUMB_JPEG_QUALITY = 0.78;
 
 const thumbCache = new Map<string, Promise<string>>();
 /** 已完成的 data URL，供首帧同步 peek，避免先画全图再替换闪一下。 */
 const thumbResolved = new Map<string, string>();
+const waitingThumbs: Array<() => void> = [];
+let activeThumbs = 0;
+
+/** 同时解码太多大图会卡住列表首屏，最多并行处理三张。 */
+async function withThumbSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activeThumbs < 3) activeThumbs += 1;
+  else await new Promise<void>((resolve) => waitingThumbs.push(resolve));
+  try {
+    return await work();
+  } finally {
+    const next = waitingThumbs.shift();
+    if (next) next();
+    else activeThumbs -= 1;
+  }
+}
 
 /** 若该源图缩略图已算完，同步返回 data URL；否则空串。 */
 export function peekFavoriteListThumbDataUrl(sourceUrl: string): string {
@@ -43,15 +56,6 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 async function fetchFavoriteImage(sourceUrl: string): Promise<Response> {
   const url = String(sourceUrl || '').trim();
   if (!url) throw new Error('empty favorite preview url');
-  if (url.includes(STATIC_DIR)) {
-    const bigSkinUrl = url.split(STATIC_DIR).join(BIG_SKIN_DIR);
-    try {
-      const bigSkinResponse = await fetch(bigSkinUrl);
-      if (bigSkinResponse.ok) return bigSkinResponse;
-    } catch {
-      // bigSkin 常 404，回落 static
-    }
-  }
   const response = await fetch(url);
   if (!response.ok) throw new Error(`favorite preview download failed: ${response.status}`);
   return response;
@@ -64,7 +68,7 @@ export function resolveFavoriteListThumbDataUrl(sourceUrl: string): Promise<stri
   if (url.startsWith('data:')) return Promise.resolve(url);
   const cached = thumbCache.get(url);
   if (cached) return cached;
-  const pending = (async () => {
+  const pending = withThumbSlot(async () => {
     const response = await fetchFavoriteImage(url);
     const blob = await response.blob();
     let dataUrl: string;
@@ -110,7 +114,7 @@ export function resolveFavoriteListThumbDataUrl(sourceUrl: string): Promise<stri
     }
     thumbResolved.set(url, dataUrl);
     return dataUrl;
-  })().catch((error) => {
+  }).catch((error) => {
     thumbCache.delete(url);
     thumbResolved.delete(url);
     throw error;
