@@ -1,21 +1,34 @@
 import { accountApiUrl } from '../../config/account-api.ts';
+import { UPLOADED_BACKGROUND_REQUEST_TIMEOUT_MS } from '../../const/uploaded-background.ts';
 import type { UploadedBackgroundFile } from './uploaded-background-store.ts';
 
 export const UPLOADED_BACKGROUND_MAX_COUNT = 3;
 export const UPLOADED_BACKGROUND_MAX_BYTES = 50 * 1024 * 1024;
 const PATH = '/api/custom-backgrounds';
 
+/**
+ * 向背景服务发请求。
+ * 游戏页面的浏览器没有 AbortSignal.timeout，直接调用会报「is not a function」并让同步、上传、删除全部失败。
+ * 这里用计时器到点中止；请求先结束就清掉计时器，避免空等。
+ */
 async function request(account: string, id = '', init: RequestInit = {}, query: Record<string, string> = {}): Promise<Response> {
   const params = new URLSearchParams({ account, ...query });
-  const response = await fetch(`${accountApiUrl(PATH)}${id ? `/${encodeURIComponent(id)}` : ''}?${params}`, {
-    mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer',
-    signal: AbortSignal.timeout(180_000), ...init
-  });
-  if (!response.ok && response.status !== 404) {
-    const body = await response.json().catch(() => null);
-    throw Object.assign(new Error(body?.error || `背景服务返回 ${response.status}`), { status: response.status });
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), UPLOADED_BACKGROUND_REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${accountApiUrl(PATH)}${id ? `/${encodeURIComponent(id)}` : ''}?${params}`, {
+      mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer',
+      ...init,
+      signal: abort.signal
+    });
+    if (!response.ok && response.status !== 404) {
+      const body = await response.json().catch(() => null);
+      throw Object.assign(new Error(body?.error || `背景服务返回 ${response.status}`), { status: response.status });
+    }
+    return response;
+  } finally {
+    clearTimeout(timer);
   }
-  return response;
 }
 
 export async function listCloudBackgrounds(account: string): Promise<UploadedBackgroundFile[]> {

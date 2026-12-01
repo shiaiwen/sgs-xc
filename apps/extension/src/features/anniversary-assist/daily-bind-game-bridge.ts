@@ -1,7 +1,7 @@
 import type { LayaObjectLocator, LayaRuntimeWindow } from '../../adapters/laya-object-locator.ts';
 import {
   ANNIVERSARY_ASSIST_ACT_ID, ANNIVERSARY_ASSIST_DAILY_BIND_LIMIT,
-  ANNIVERSARY_ASSIST_INVITE_CODE_PATTERN, ANNIVERSARY_ASSIST_LOBBY_SCENE_NAMES,
+  ANNIVERSARY_ASSIST_INVITE_CODE_PATTERN,
   ANNIVERSARY_ASSIST_WINDOW_END_MS, ANNIVERSARY_ASSIST_WINDOW_START_MS,
   ANNIVERSARY_BIND_RESULTS_ALREADY_BOUND, ANNIVERSARY_BIND_RESULTS_SEND_OK,
   ANNIVERSARY_BIND_WAIT_MS, ANNIVERSARY_PROGRESS_WAIT_MS, ANNIVERSARY_CONFIG_BATCH_ID,
@@ -94,34 +94,6 @@ export function isAnniversaryAssistActivityOpen(manager: UnknownRecord | null, n
     && readDailyBindBool(manager, 'IsInTime', ANNIVERSARY_ASSIST_ACT_ID);
 }
 
-/** 房间列表加载中间态：列表可见但还不能 Reload，此时不发互助请求。 */
-function hallRoomListStillLoading(scene: UnknownRecord): boolean {
-  const roomList = scene.roomListView;
-  if (!roomList || typeof roomList !== 'object') return false;
-  const list = roomList as UnknownRecord;
-  return list.visible !== false && typeof list.ReloadRoomList !== 'function';
-}
-
-/**
- * 互助允许的「非牌局」场景：ModeScene 选模式首页、HallScene 房间列表。
- * 有 gamescene 或房间列表尚在加载时不算就绪。
- */
-export function isAnniversaryAssistLobbyScene(locator: LayaObjectLocator): boolean {
-  if (locator.gameScene()) return false;
-  const scene = locator.scene();
-  const record = scene && typeof scene === 'object' ? (scene as UnknownRecord) : null;
-  if (!record) return false;
-  const sceneName = String(record.SceneName ?? record.sceneName ?? '');
-  if (!(ANNIVERSARY_ASSIST_LOBBY_SCENE_NAMES as readonly string[]).includes(sceneName)) return false;
-  if (sceneName === 'HallScene' && hallRoomListStillLoading(record)) return false;
-  return true;
-}
-
-/** @deprecated 请用 isAnniversaryAssistLobbyScene */
-export function isModeSceneHall(locator: LayaObjectLocator): boolean {
-  return isAnniversaryAssistLobbyScene(locator);
-}
-
 /** 已有批量配置就直接读，未加载时只请求一次批量配置，不能把活动编号当批量编号。 */
 export async function ensureDailyBindConfigReady(
   manager: UnknownRecord | null, globalObject: LayaRuntimeWindow, signal?: AbortSignal
@@ -138,7 +110,7 @@ export async function ensureDailyBindConfigReady(
 
 /**
  * 批量配置加载后，部分页面仍需 RequestProgress 才会刷新 IsOpen/IsInTime。
- * 房间列表与选模式页都走这一入口，避免还没拉进度就误判「配置不匹配」。
+ * 任意已登录场景都走这一入口，避免还没拉进度就误判「配置不匹配」。
  */
 export async function ensureAnniversaryAssistActivityReady(
   manager: UnknownRecord | null,
@@ -197,11 +169,17 @@ export function readDailyBindProgress(manager: UnknownRecord | null): Anniversar
 
 /** 开启后才加载配置、进度和邀请码；每次等待结束都检查取消信号，不会在切号后继续请求。 */
 export async function ensureDailyBindReadyReport(
-  manager: UnknownRecord | null, globalObject: LayaRuntimeWindow, signal?: AbortSignal, guard: () => boolean = () => true
+  manager: UnknownRecord | null, globalObject: LayaRuntimeWindow, signal?: AbortSignal, guard: () => boolean = () => true,
+  refreshProgress = false
 ): Promise<AnniversaryAssistReadyReport | null> {
   if (!manager || !guard() || !await ensureDailyBindConfigReady(manager, globalObject, signal) || signal?.aborted || !guard()) return null;
   if (!isAnniversaryAssistActivityOpen(manager)) return null;
   const actId = ANNIVERSARY_ASSIST_ACT_ID;
+  if (refreshProgress && typeof manager.RequestProgress === 'function') {
+    const refreshed = await waitForDailyBindEvent(manager, 'PROGRESS_CHANGE', (value) => value === actId ? true : undefined,
+      () => { if (guard()) (manager.RequestProgress as Function).call(manager, actId); }, ANNIVERSARY_BIND_WAIT_MS, globalObject, signal);
+    if (refreshed !== true || signal?.aborted || !guard()) return null;
+  }
   if (!progressCounts(manager) && readDailyBindValue(manager, 'GetDailyResetTime', actId) === 0) {
     await waitForDailyBindEvent(manager, 'PROGRESS_CHANGE', (value) => value === actId ? true : undefined,
       () => {}, ANNIVERSARY_PROGRESS_WAIT_MS, globalObject, signal);

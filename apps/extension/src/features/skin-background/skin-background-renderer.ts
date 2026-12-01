@@ -13,6 +13,7 @@ import {
 } from '../../const/background-resource-type.ts';
 import { BACKGROUND_VIDEO_MIN_FRAME_INTERVAL_MS } from '../../const/background-video.ts';
 import { HALL_BACKDROP_REAPPLY_MS } from '../../const/paper-hall-cover.ts';
+import { setNativeWallpaperCover, setNativeWallpaperCovered, setPresentedWallpaperUrl } from './skin-background-native-cover.ts';
 import { isUploadedBackgroundUrl } from '../../const/uploaded-background.ts';
 import { XIAOCHAO_BACKGROUND_Z_ORDER, DEFAULT_STAGE_HEIGHT, DEFAULT_STAGE_WIDTH } from '../../const/stage.ts';
 import { isBackgroundDisplayReady } from './background-display-ready.ts';
@@ -117,7 +118,11 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
    * 加载要等一会儿，等完时可能已经切到不该显示的页面，这时只画好藏着，不亮出来，也不去藏游戏的底图。
    */
   let displayAllowed = false;
+  // 这张图已经成功铺过。之后游戏再换默认图，不能先把官方底图放回来。
+  let wallpaperPresented = false;
   let globalLayerActive = false;
+  let globalLayerPresented = false;
+  let globalLayerSourceUrl = '';
   let globalLayerSnapshot:
     | {
         layer: UnknownRecord;
@@ -172,21 +177,30 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     return bitmap.width > 0 && bitmap.height > 0;
   }
 
-  /** 自己的图还没画出来时，留下游戏原来的底图，避免整屏变黑。 */
+  /** 自己的图还没画出来时，留下游戏原来的底图，避免整屏变黑。已经在显示时不要先换回默认图。 */
   function revealOwnBackground(): void {
     // 精灵不在背景层上时是收起了，或改成直接换游戏底图，迟到的加载回调不能再动画面。
     if (!ownSpriteAttached()) return;
     if (!displayAllowed || !ownPictureReady()) {
+      // 这张图已经铺过，结算时贴图抖动不能把官方底图放回来。
+      if (sprite?.visible === true || wallpaperPresented) {
+        if (sprite && wallpaperPresented) sprite.visible = true;
+        suppressNativeGameBackground();
+        startNativeWallpaperHold();
+        return;
+      }
       if (sprite) sprite.visible = false;
       restoreNativeGameBackground();
       return;
     }
+    wallpaperPresented = true;
     if (sprite) sprite.visible = true;
     layout();
     raiseSpriteAboveWallpaper();
     // 场景自带的背景特效可能晚建出来，也可能被游戏重建，显示期间持续压着，不然会盖住自己的图。
     suppressNativeGameBackground();
     keepSceneBackdropHidden();
+    startNativeWallpaperHold();
     applyStageBackdrop(true);
   }
 
@@ -240,6 +254,8 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
 
   function restoreGlobalLayerBackground(): void {
     globalLayerActive = false;
+    globalLayerPresented = false;
+    globalLayerSourceUrl = '';
     const snap = globalLayerSnapshot;
     globalLayerSnapshot = null;
     if (!snap?.image || snap.image.destroyed === true) return;
@@ -297,6 +313,8 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
 
       rememberGlobalLayerSnapshot(layer, layerBg, bgSprite);
       globalLayerActive = true;
+      if (globalLayerSourceUrl !== url) globalLayerPresented = false;
+      globalLayerSourceUrl = url;
       if (nativeBackground?.image === layerBg) nativeBackground.blocked = false;
 
       if (bgSprite) bgSprite.visible = false;
@@ -354,6 +372,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
 
   function onNativeLayerBgLoaded(this: UnknownRecord): void {
     if (!globalLayerActive) return;
+    globalLayerPresented = true;
     const texture = asRecord(this.texture);
     const width = Number(texture?.width) || Number(resource.width) || 0;
     const height = Number(texture?.height) || Number(resource.height) || 0;
@@ -541,6 +560,9 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
 
     layer[SPRITE_MARKER] = sprite;
     sprite.alpha = 1;
+    // 背景只铺在底图层，不接点击，避免挡住结算窗点空白关闭。
+    sprite.mouseEnabled = false;
+    sprite.mouseThrough = true;
     const resourceWidth = Number(resource.width) || spriteSize.width || 0;
     const resourceHeight = Number(resource.height) || spriteSize.height || 0;
     if (resourceWidth > 0 && resourceHeight > 0) {
@@ -611,7 +633,8 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
 
   /** 挡住 BackgroundLayer 官方壁纸 flat。 */
   function suppressNativeBackground(): void {
-    if (globalLayerActive) return;
+    // 大厅直接换掉的是 layer.bg，那张就是自己的图，不能藏。牌局里精灵已经盖住时，bgSprite 上仍是游戏默认图。
+    if (globalLayerActive && !ownSpriteAttached()) return;
     const layer = asRecord(sprite?._parent) ?? backgroundLayer();
     const layerBg = asRecord(layer?.bg);
     const bgSprite = asRecord(layer?.bgSprite);
@@ -656,6 +679,8 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
 
     if (state?.image === layerBg) {
       state.blocked = true;
+      // 游戏加载完成会把底图重新设为可见。只藏显示，不擦掉已经画好的图，离开牌局才能再看见。
+      layerBg.visible = false;
       bgSprite.visible = false;
       return;
     }
@@ -684,7 +709,9 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   function suppressNativeGameBackground(): boolean {
     suppressNativeBackground();
     const scene = locator.scene();
-    const bgEffect = asRecord(locator.gameScene()?.bgEffect) ?? asRecord(scene?.bgEffect);
+    const layerEffect = asRecord(backgroundLayer()?.bgEffect);
+    const bgEffect = asRecord(locator.gameScene()?.bgEffect) ?? asRecord(scene?.bgEffect) ?? layerEffect;
+    if (layerEffect && layerEffect !== bgEffect) layerEffect.visible = false;
     if (!bgEffect) return false;
     const previous = nativeBgSnapshot;
     if (previous?.bgEffect === bgEffect) {
@@ -692,11 +719,122 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       bgEffect.visible = false;
       return true;
     }
-    // 场景换了，上一个场景的特效先还原。
-    if (previous?.bgEffect && previous.bgEffectVisible !== undefined) previous.bgEffect.visible = previous.bgEffectVisible;
+    // 还在显示自己的背景时，旧特效不要放回来。结算会新建特效，放回来就会闪出默认图。
+    if (previous?.bgEffect && previous.bgEffect !== bgEffect) {
+      if (displayAllowed) previous.bgEffect.visible = false;
+      else if (previous.bgEffectVisible !== undefined) previous.bgEffect.visible = previous.bgEffectVisible;
+    }
     nativeBgSnapshot = { bgEffect, bgEffectVisible: bgEffect.visible };
     bgEffect.visible = false;
     return true;
+  }
+
+  /**
+   * 旁观退出、切场景时游戏会把背景层上的精灵摘掉，再铺一张默认图。
+   * 精灵还在的话同一轮就挂回去，不要等下一帧，也不要改去换官方壁纸层，否则会闪出默认图。
+   */
+  function reattachPresentedSprite(): boolean {
+    if (!displayAllowed || !wallpaperPresented) return false;
+    if (!sprite || sprite.destroyed === true) return false;
+    const layer = backgroundLayer();
+    if (!layer || layer.destroyed === true) return false;
+    if (!isLayerAttached()) {
+      callMethod(sprite, 'removeSelf');
+      sprite.visible = true;
+      sprite.mouseEnabled = false;
+      sprite.mouseThrough = true;
+      callMethod(layer, 'addChild', sprite);
+      layer[SPRITE_MARKER] = sprite;
+      sprite.zOrder = wallpaperStackZOrder(layer);
+      if (typeof layer.updateZOrder === 'function') callMethod(layer, 'updateZOrder');
+    }
+    sprite.visible = true;
+    layout();
+    raiseSpriteAboveWallpaper();
+    suppressNativeGameBackground();
+    startNativeWallpaperHold();
+    return isLayerAttached();
+  }
+
+  /** 游戏刚把默认底图打开时马上盖住，不等下一轮检查。 */
+  function coverNativeWallpaperNow(): void {
+    if (!displayAllowed) return;
+    const url = String(resource.url || '').trim();
+    if (!url) return;
+    if (reattachPresentedSprite()) return;
+    if (ownSpriteAttached()) {
+      raiseSpriteAboveWallpaper();
+      suppressNativeGameBackground();
+      startNativeWallpaperHold();
+      return;
+    }
+    // 自己的图已经显示过、但这会儿精灵还没挂上时，不要把游戏底图藏掉。
+    // 藏掉之后画布是透的，会露出页面后面的默认图。
+    if (wallpaperPresented) return;
+    applyGlobalBackgroundToLayer(resource);
+  }
+
+  /** 自己的图已经在画面上。游戏随后加载完的默认图不能再盖上来。 */
+  function nativeWallpaperCoveredNow(): boolean {
+    return displayAllowed && wallpaperPresented && ownSpriteAttached() && sprite?.visible !== false;
+  }
+
+  let nativeWallpaperHoldLoop = false;
+
+  /**
+   * 结算时游戏会把默认底图重新设为可见，而且不一定走铺图方法。
+   * 自己的图还在时每帧只藏显示，不擦绘制内容，房间列表才不会变黑。
+   */
+  function presentedWallpaperUrlNow(): string {
+    // 精灵或全局壁纸平面至少有一处完成加载，才替换游戏随后重铺的静态底图。
+    if (!displayAllowed || (!wallpaperPresented && !globalLayerPresented)) return '';
+    // 上传背景的 resource.url 是持久化地址；游戏铺图要用已经解析、正在显示的 blob 地址。
+    if (Number(resource.type) !== BACKGROUND_RESOURCE_TYPE_IMAGE && Number(resource.type) !== 0) return '';
+    return String(spriteUrl || '').trim();
+  }
+
+  function tickNativeWallpaperHold(): void {
+    // 切场景时精灵会短暂离开背景层。这时把游戏底图放回来，就会闪出默认图。
+    if (!displayAllowed || !wallpaperPresented) {
+      stopNativeWallpaperHold(true);
+      return;
+    }
+    if (!ownSpriteAttached() && !reattachPresentedSprite()) return;
+    const layer = backgroundLayer();
+    const layerBg = asRecord(layer?.bg);
+    const bgSprite = asRecord(layer?.bgSprite);
+    if (layerBg) layerBg.visible = false;
+    if (bgSprite) bgSprite.visible = false;
+    const effect = asRecord(layer?.bgEffect);
+    const liveEffect = asRecord(layer?.bgLiveEffect);
+    if (effect) effect.visible = false;
+    if (liveEffect) liveEffect.visible = false;
+    if (ownSpriteAttached()) raiseSpriteAboveWallpaper();
+  }
+
+  function stopNativeWallpaperHold(restoreWhenSpriteGone = false): void {
+    const wasRunning = nativeWallpaperHoldLoop;
+    nativeWallpaperHoldLoop = false;
+    const timer = layaTimer();
+    const clear = timer?.clear;
+    if (typeof clear === 'function') clear.call(timer, resizeOwner, tickNativeWallpaperHold);
+    // 自己的图已经不在这层上时，把游戏底图的显示还回去。图还在，所以不是黑屏。
+    if (restoreWhenSpriteGone && wasRunning && !globalLayerActive && !ownSpriteAttached()) {
+      restoreNativeGameBackground();
+    }
+  }
+
+  function startNativeWallpaperHold(): void {
+    if (nativeWallpaperHoldLoop || !nativeWallpaperCoveredNow()) return;
+    nativeWallpaperHoldLoop = true;
+    const timer = layaTimer();
+    const frameLoop = timer?.frameLoop;
+    const loop = timer?.loop;
+    if (typeof frameLoop === 'function') {
+      frameLoop.call(timer, 1, resizeOwner, tickNativeWallpaperHold);
+      return;
+    }
+    if (typeof loop === 'function') loop.call(timer, 1, resizeOwner, tickNativeWallpaperHold);
   }
 
   function reloadStoredResource(): Partial<BackgroundResource> {
@@ -736,7 +874,9 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   async function syncSceneVisibility(shouldShow: boolean, allPaper: boolean): Promise<void> {
     if (!shouldShow) {
       displayAllowed = false;
+      wallpaperPresented = false;
       sceneBackdropWatching = false;
+      stopNativeWallpaperHold(false);
       globalObject.removeEventListener?.('resize', relayoutGlobalNativeLayer);
       // 视频只暂停不销毁：精灵摘下后画面已经看不到，再进牌局接着放，不用重新解码。
       pauseVideoPlayback();
@@ -752,11 +892,15 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     if (!url) return;
 
     const inTable = Boolean(locator.gameScene());
-    if (globalLayerActive && inTable) restoreGlobalLayerBackground();
+    // 自己的图还挂着时，不能把快照里的官方壁纸写回去，否则结算同步会闪出默认图。
+    if (globalLayerActive && inTable && !ownSpriteAttached() && !wallpaperPresented) restoreGlobalLayerBackground();
 
     if (!ownSpriteAttached() && url) {
-      await setBackground(resource, false);
-      if (!displayAllowed) return;
+      // 旁观退出会先摘掉精灵再铺默认图。图已经显示过就立刻挂回去，不能先等加载。
+      if (!(wallpaperPresented && reattachPresentedSprite())) {
+        await setBackground(resource, false);
+        if (!displayAllowed) return;
+      }
     }
     // 图还在加载时精灵是藏着的，加载好会自己显示，这时不能改走官方壁纸层，否则精灵被摘掉就再也出不来。
     if (!ownSpriteAttached() && allPaper && !inTable && !isUploadedBackgroundUrl(url)) {
@@ -767,6 +911,10 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       }
     }
     if (!ownSpriteAttached()) {
+      if (wallpaperPresented && reattachPresentedSprite()) {
+        revealOwnBackground();
+        return;
+      }
       restoreNativeGameBackground();
       return;
     }
@@ -1375,16 +1523,31 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     // 画好了，只是这一页不显示：算设置成功，等能显示时再盖住游戏底图。
     if (!displayAllowed) return true;
     if (!ownBackgroundMounted()) {
+      // 图还挂在背景层上时，结算重建默认底图不能先把官方图放出来。
+      if (ownSpriteAttached() || wallpaperPresented) {
+        if (sprite && wallpaperPresented) sprite.visible = true;
+        suppressNativeGameBackground();
+        startNativeWallpaperHold();
+        return true;
+      }
       restoreNativeGameBackground();
       return false;
     }
     if (!ownPictureReady()) {
+      if (sprite?.visible === true || wallpaperPresented) {
+        if (sprite && wallpaperPresented) sprite.visible = true;
+        suppressNativeGameBackground();
+        startNativeWallpaperHold();
+        return true;
+      }
       if (sprite) sprite.visible = false;
       restoreNativeGameBackground();
       return false;
     }
+    wallpaperPresented = true;
     raiseSpriteAboveWallpaper();
     suppressNativeGameBackground();
+    startNativeWallpaperHold();
     applyStageBackdrop(true);
     return true;
   }
@@ -1488,6 +1651,8 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   }
 
   function clearBackground(forget = false): void {
+    wallpaperPresented = false;
+    stopNativeWallpaperHold(false);
     restoreNativeGameBackground();
     clearContent();
     resource = {};
@@ -1498,6 +1663,10 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     if (layer && layer[SPRITE_MARKER] === sprite) delete layer[SPRITE_MARKER];
     sprite = undefined;
   }
+
+  setNativeWallpaperCover(coverNativeWallpaperNow);
+  setNativeWallpaperCovered(nativeWallpaperCoveredNow);
+  setPresentedWallpaperUrl(presentedWallpaperUrlNow);
 
   return {
     get resource() {
@@ -1513,6 +1682,10 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     },
     async setEnabled(enabled) {
       displayAllowed = enabled;
+      if (!enabled) {
+        wallpaperPresented = false;
+        stopNativeWallpaperHold(false);
+      }
       if (enabled) {
         reloadStoredResource();
         if (!resource.url) return false;
@@ -1531,6 +1704,10 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     playAction,
     rememberEffectClass,
     dispose() {
+      setNativeWallpaperCover(null);
+      setNativeWallpaperCovered(null);
+      setPresentedWallpaperUrl(null);
+      stopNativeWallpaperHold(false);
       restoreNativeGameBackground();
       clearContent();
       detachOwnSprite();

@@ -4,9 +4,9 @@ const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 /** 服务监听成功后先检查一次，再每天清理；失败只记录，避免影响工单接口。 */
 export function startFeedbackAttachmentCleanup() {
-  const run = () => {
+  const run = async () => {
     try {
-      const result = cleanupFeedbackAttachments();
+      const result = await cleanupFeedbackAttachments();
       if (result.deleted || result.initialized) {
         console.log(`[feedback] 附件清理：${result.deleted} 个，${result.reclaimedBytes} 字节，补记完成时间 ${result.initialized} 张工单`);
       }

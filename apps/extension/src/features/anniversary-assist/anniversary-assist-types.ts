@@ -24,6 +24,7 @@ export type AnniversaryAssistVerifyItem = {
   since: number;
   until: number;
   checkMissing?: boolean;
+  released?: boolean;
 };
 
 export type AnniversaryAssistBindAttempt = {
@@ -54,6 +55,8 @@ export type AnniversaryAssistSyncResponse = {
   totals?: AnniversaryAssistTotals;
   error?: string;
   participationVersion?: number;
+  acknowledgedAttempts?: string[];
+  rejectedAttempts?: string[];
   acknowledgedReceipts?: string[];
   rejectedReceipts?: number;
 };
@@ -68,10 +71,14 @@ export type AnniversaryAssistStatusResponse = {
 
 export type AnniversaryAssistUiStatus = {
   phase: 'idle' | 'syncing' | 'binding' | 'verifying' | 'error';
+  state?: 'off' | 'loading' | 'waiting' | 'receiving' | 'limit_reached' | 'verifying'
+    | 'waiting_login' | 'unavailable' | 'error' | 'ended';
   message: string;
   totals: AnniversaryAssistTotals;
   todayUsed: string;
   activityOpen: boolean;
   enabled: boolean;
   activityEnded?: boolean;
+  lastSyncedAt?: number;
+  nextSyncAt?: number;
 };

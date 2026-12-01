@@ -12,6 +12,9 @@ export const UPLOADED_BACKGROUND_IMAGE_NAME = '我的图片';
 
 export const UPLOADED_BACKGROUND_FILE_ACCEPT = 'image/png,image/jpeg,image/webp,video/mp4,video/webm,.mp4,.webm';
 
+/** 上传背景向服务器查询、上传、下载、删除时，单次请求最多等这么久。 */
+export const UPLOADED_BACKGROUND_REQUEST_TIMEOUT_MS = 180_000;
+
 /** 视频预览图取第几秒的画面，视频比这短时取中间。 */
 export const UPLOADED_BACKGROUND_PREVIEW_SEEK_SECONDS = 1;
 /** 预览图宽度，列表格子只有 95 宽，取大一点裁切后仍清楚。 */

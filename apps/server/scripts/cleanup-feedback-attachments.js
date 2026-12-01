@@ -1,3 +1,4 @@
+import { getPool } from '../src/db.js';
 import { cleanupFeedbackAttachments } from '../src/feedback/store.js';
 
 // 离线预览只读磁盘；实际清理必须交回服务进程，避免与接口并发写同一个 JSON 文件。
@@ -7,7 +8,7 @@ if (process.argv.slice(2).some((argument) => argument !== '--dry-run')) {
 const dryRun = process.argv.includes('--dry-run');
 let result;
 if (dryRun) {
-  result = cleanupFeedbackAttachments({ dryRun: true });
+  result = await cleanupFeedbackAttachments({ dryRun: true });
 } else {
   const token = process.env.FEEDBACK_ADMIN_TOKEN;
   if (!token) throw new Error('执行清理需要设置 FEEDBACK_ADMIN_TOKEN；只预览请加 --dry-run');
@@ -22,3 +23,4 @@ if (dryRun) {
 }
 console.log(JSON.stringify({ dryRun, ...result }, null, 2));
 if (result.errors.length) process.exitCode = 1;
+if (dryRun) await getPool().end();

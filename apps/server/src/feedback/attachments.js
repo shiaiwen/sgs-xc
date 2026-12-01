@@ -11,14 +11,6 @@ const ATTACHMENTS_ROOT = path.join(process.cwd(), 'data', 'feedback-attachments'
 const MAX_ATTACHMENTS_PER_TICKET = 5;
 // 与门户 FEEDBACK_MAX_ATTACHMENT_BYTES 一致；截图原图常超过 5MB。
 const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
-const ALLOWED_CONTENT_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-  'application/pdf',
-  'text/plain'
-]);
 
 function ticketDir(token) {
   return path.join(ATTACHMENTS_ROOT, token);
@@ -38,13 +30,8 @@ function ensureTicketDir(token) {
 export function attachmentLimits() {
   return {
     maxCount: MAX_ATTACHMENTS_PER_TICKET,
-    maxBytes: MAX_ATTACHMENT_BYTES,
-    allowedContentTypes: [...ALLOWED_CONTENT_TYPES]
+    maxBytes: MAX_ATTACHMENT_BYTES
   };
-}
-
-export function isAllowedContentType(contentType) {
-  return ALLOWED_CONTENT_TYPES.has(String(contentType || '').split(';')[0].trim().toLowerCase());
 }
 
 function contentTypeFromName(name) {
@@ -58,6 +45,16 @@ function contentTypeFromName(name) {
   return '';
 }
 
+/** 按浏览器上报 MIME、常见扩展名映射，否则用通用二进制类型落库与下载。 */
+function resolveAttachmentContentType(file) {
+  const reportedType = String(file?.type || '').split(';')[0].trim().toLowerCase();
+  if (reportedType && reportedType !== 'application/octet-stream') {
+    return reportedType;
+  }
+  const fromName = contentTypeFromName(file?.name);
+  return fromName || 'application/octet-stream';
+}
+
 export function normalizeAttachmentList(list) {
   return Array.isArray(list) ? list.filter((item) => item && item.id && item.storedName) : [];
 }
@@ -67,13 +64,7 @@ export async function saveTicketAttachment(token, file, existingCount) {
   if (existingCount >= MAX_ATTACHMENTS_PER_TICKET) {
     return { error: 'too_many', status: 400 };
   }
-  const reportedType = String(file?.type || '').split(';')[0].trim().toLowerCase();
-  const contentType = isAllowedContentType(reportedType)
-    ? reportedType
-    : contentTypeFromName(file?.name);
-  if (!isAllowedContentType(contentType)) {
-    return { error: 'unsupported_type', status: 400 };
-  }
+  const contentType = resolveAttachmentContentType(file);
   const size = Number(file?.size || 0);
   if (!(size > 0) || size > MAX_ATTACHMENT_BYTES) {
     return { error: 'invalid_size', status: 400 };

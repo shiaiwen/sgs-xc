@@ -7,11 +7,13 @@
     "start": "node src/index.js",
     "cleanup:feedback": "node scripts/cleanup-feedback-attachments.js",
     "migrate:anniversary": "node scripts/migrate-anniversary-assist.js",
+    "migrate:feedback": "node scripts/migrate-feedback-tickets.js",
     "deploy": "node deploy/push.js"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.0",
     "hono": "^4.10.0",
+    "nodemailer": "^10.6.1",
     "pg": "^8.23.1"
   }
 }

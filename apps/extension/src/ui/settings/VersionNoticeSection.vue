@@ -108,19 +108,3 @@ async function onVersionClick(): Promise<void> {
     <span>{{ label }}</span>
   </button>
 </template>
-
-<style scoped>
-.xiaochao-version-entry {
-  gap: 6px;
-}
-.xiaochao-version-entry svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  flex: 0 0 auto;
-}
-</style>

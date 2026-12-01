@@ -40,7 +40,7 @@ const remoteIncoming = `${remote}/dist-incoming`;
 // 先上传到临时目录，成功后再替换正式 dist，避免上传中断时整站空白。
 run("ssh", withSshOpts([
   target,
-  `sudo mkdir -p ${remote} && sudo chown -R "$(whoami):$(whoami)" ${remote} && rm -rf ${remoteIncoming}`,
+  `sudo mkdir -p ${remote} && sudo chown -R "$(whoami):$(whoami)" ${remote} && rm -rf ${remoteIncoming} && mkdir -p ${remoteIncoming}`,
 ]));
 run("scp", withSshOpts(["-r", "dist", `${target}:${remoteIncoming}/`]));
 run("ssh", withSshOpts([

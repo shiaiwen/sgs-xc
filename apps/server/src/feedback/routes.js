@@ -11,6 +11,12 @@ import {
   loginFeedbackAdmin
 } from './admin-auth.js';
 import {
+  notifyAdminFeedbackAttachments,
+  notifyAdminFeedbackCreated,
+  notifyUserFeedbackSubmitted,
+  notifyUserFeedbackUpdated
+} from './notify.js';
+import {
   appendFeedbackAttachment,
   cleanupFeedbackAttachments,
   createFeedbackTicket,
@@ -86,6 +92,17 @@ function normalizeContact(body) {
   return null;
 }
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** 用户勾选邮件通知时，解析要发进展信的地址；可与 QQ 联系方式并存。 */
+function resolveStatusNotifyEmail(body, contact) {
+  if (body?.notifyEmail !== true) return '';
+  const explicit = String(body?.statusNotifyEmail || '').trim();
+  if (explicit && EMAIL_PATTERN.test(explicit)) return explicit;
+  if (contact?.contactType === 'email' && EMAIL_PATTERN.test(contact.contact)) return contact.contact;
+  return '';
+}
+
 /** 用户反馈：创建工单、按 token 查询；管理端需 FEEDBACK_ADMIN_TOKEN。 */
 export function createFeedbackRoutes() {
   const routes = new Hono();
@@ -113,15 +130,18 @@ export function createFeedbackRoutes() {
     if (type === 'bug' && !platform) {
       return context.json({ error: 'invalid_payload' }, 400);
     }
-    const ticket = createFeedbackTicket({
+    const statusNotifyEmail = resolveStatusNotifyEmail(body, contact);
+    const ticket = await createFeedbackTicket({
       type,
       body: text,
       clientVersion,
       platform,
       contactType: contact.contactType,
       contact: contact.contact,
-      notifyEmail: body?.notifyEmail === true
+      statusNotifyEmail
     });
+    notifyAdminFeedbackCreated(ticket);
+    notifyUserFeedbackSubmitted(ticket);
     return context.json({
       token: ticket.token,
       viewUrl: viewUrl(ticket.token),
@@ -130,8 +150,8 @@ export function createFeedbackRoutes() {
     });
   });
 
-  routes.get('/api/feedback/:token', (context) => {
-    const ticket = findFeedbackTicket(context.req.param('token'));
+  routes.get('/api/feedback/:token', async (context) => {
+    const ticket = await findFeedbackTicket(context.req.param('token'));
     if (!ticket) return context.json({ error: 'not_found' }, 404);
     return context.json(toPublicTicket(ticket));
   });
@@ -139,7 +159,7 @@ export function createFeedbackRoutes() {
   /** 工单已创建后上传附件；一次可带多个文件字段 files。 */
   routes.post('/api/feedback/:token/attachments', async (context) => {
     const token = context.req.param('token');
-    const ticket = findFeedbackTicket(token);
+    const ticket = await findFeedbackTicket(token);
     if (!ticket) return context.json({ error: 'not_found' }, 404);
     if (!allowCreate(context)) {
       return context.json({ error: 'rate_limited' }, 429);
@@ -172,9 +192,10 @@ export function createFeedbackRoutes() {
       if (result.error) {
         return context.json({ error: result.error, limits }, result.status);
       }
-      working = appendFeedbackAttachment(token, result.attachment) || working;
+      working = (await appendFeedbackAttachment(token, result.attachment)) || working;
       saved.push(result.attachment);
     }
+    notifyAdminFeedbackAttachments(working, saved.length);
     return context.json({
       attachments: toPublicAttachments(token, working.attachments, working),
       saved: toPublicAttachments(token, saved, working),
@@ -182,10 +203,10 @@ export function createFeedbackRoutes() {
     });
   });
 
-  routes.get('/api/feedback/:token/attachments/:attachmentId', (context) => {
+  routes.get('/api/feedback/:token/attachments/:attachmentId', async (context) => {
     const token = context.req.param('token');
     const attachmentId = context.req.param('attachmentId');
-    const ticket = findFeedbackTicket(token);
+    const ticket = await findFeedbackTicket(token);
     if (!ticket) return context.json({ error: 'not_found' }, 404);
     const attachment = (Array.isArray(ticket.attachments) ? ticket.attachments : [])
       .find((item) => item.id === attachmentId);
@@ -225,34 +246,34 @@ export function createFeedbackRoutes() {
     });
   });
 
-  // 手动清理也在服务进程内执行，与状态更新串行，避免独立脚本覆盖同时写入的 JSON。
-  routes.post('/admin/feedback-attachments/cleanup', (context) => {
+  // 手动清理在服务进程内执行，与状态更新共用连接池，避免离线脚本与线上一致性问题。
+  routes.post('/admin/feedback-attachments/cleanup', async (context) => {
     const denied = assertAdmin(context);
     if (denied) return denied;
-    return context.json(cleanupFeedbackAttachments());
+    return context.json(await cleanupFeedbackAttachments());
   });
 
-  routes.get('/admin/feedback', (context) => {
+  routes.get('/admin/feedback', async (context) => {
     const denied = assertAdmin(context);
     if (denied) return denied;
-    const tickets = listFeedbackTickets().map((item) => toAdminTicket(item));
+    const tickets = (await listFeedbackTickets()).map((item) => toAdminTicket(item));
     return context.json({ tickets });
   });
 
-  routes.delete('/admin/feedback/:token', (context) => {
+  routes.delete('/admin/feedback/:token', async (context) => {
     const denied = assertAdmin(context);
     if (denied) return denied;
     const token = String(context.req.param('token') || '').trim();
-    const existing = findFeedbackTicketRecord(token);
+    const existing = await findFeedbackTicketRecord(token);
     if (!existing) return context.json({ error: 'not_found' }, 404);
-    deleteFeedbackTicket(token);
+    await deleteFeedbackTicket(token);
     return context.json({ ok: true });
   });
 
   routes.patch('/admin/feedback/:token', async (context) => {
     const denied = assertAdmin(context);
     if (denied) return denied;
-    const existing = findFeedbackTicket(context.req.param('token'));
+    const existing = await findFeedbackTicket(context.req.param('token'));
     if (!existing) return context.json({ error: 'not_found' }, 404);
     const body = await context.req.json().catch(() => null);
     const patch = {};
@@ -276,7 +297,8 @@ export function createFeedbackRoutes() {
     }
     if (body?.changelogUrl !== undefined) patch.changelogUrl = String(body.changelogUrl || '').slice(0, 512);
     if (body?.hidden === true) patch.hidden = true;
-    const updated = updateFeedbackTicket(existing.token, patch);
+    const updated = await updateFeedbackTicket(existing.token, patch);
+    notifyUserFeedbackUpdated(existing, updated);
     return context.json(toAdminTicket(updated));
   });
 

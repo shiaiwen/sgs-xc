@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { readJsonBody } from '../json-body.js';
 import { runAnniversaryAssistAction, validateAnniversaryIdentity } from './store.js';
-import { REQUEST_LIMIT_BYTES, REQUEST_WINDOW_MS, REQUESTS_PER_WINDOW, isActivityOpen } from './constants.js';
+import { REQUEST_LIMIT_BYTES, REQUEST_WINDOW_MS, REQUESTS_PER_WINDOW, isActivityOpen, isActivitySettling } from './constants.js';
 
 /** 周年庆互助账本与撮合，请求体自带 scopeKey + action。 */
 export function createAnniversaryAssistRoutes() {
@@ -13,7 +13,7 @@ export function createAnniversaryAssistRoutes() {
     maxSize: REQUEST_LIMIT_BYTES,
     onError: (context) => context.json({ ok: false, error: 'body_too_large' }, 413)
   }), async (context) => {
-    if (!isActivityOpen()) return context.json({ ok: false, error: 'activity_closed' }, 409);
+    if (!isActivityOpen() && !isActivitySettling()) return context.json({ ok: false, error: 'activity_closed' }, 409);
     const now = Date.now();
     // 频率限制包含无效及伪造凭据请求；过期桶随访问清理，避免无限积累。
     for (const [key, bucket] of buckets) if (bucket.until <= now) buckets.delete(key);

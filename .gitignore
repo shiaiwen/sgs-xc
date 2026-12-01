@@ -15,6 +15,16 @@ apps/server/data/background-config.sqlite
 apps/server/.env
 # 开发过程中的本地调试摘录，以后同类文件一律用 .tmp- 开头
 .tmp-*
+# Agent 一次性脚本目录、提交草稿、误放截图
+tools/tmp/
+commit-message.txt
+**/image copy*.png
+# Agent 一次性脚本目录
+tools/tmp/
+# 本地提交草稿
+commit-message.txt
+# Windows 复制产生的误放截图
+**/image copy*.png
 tests/
 !apps/extension/tests/
-!apps/extension/tests/**
+!apps/extension/tests/.gitkeep

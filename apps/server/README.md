@@ -36,7 +36,7 @@ npm start
 
 `/api/xiaochao-version` 读 `data/xiaochao-manifest.json`，返回 `version`、`notes`、`pageUrl`、`appUrl`、`appSha256`。文件缺失或内容不是 JSON 时返回 `{ "ok": false }`，状态码 404。
 
-账号相关的三个接口存在 Postgres 的 `account_config`、`account_skins` 表里，`account` 列是游戏的登录账号，统一转成小写。表和新加的列不存在时第一次请求自动建。连接串读环境变量 `DATABASE_URL`，写在服务目录的 `.env` 里也行。没配时只有这几个接口报错，礼包码和版本清单照常。小抄按纯文本发 JSON 正文，浏览器不用先发跨域询问，服务端不看内容类型。
+账号相关的三个接口存在 Postgres 的 `account_config`、`account_skins` 表里；反馈工单见下文「工单附件保留与清理」。`account` 列是游戏的登录账号，统一转成小写。表和新加的列不存在时第一次请求自动建。连接串读环境变量 `DATABASE_URL`，写在服务目录的 `.env` 里也行。没配时只有这几个接口报错，礼包码和版本清单照常。小抄按纯文本发 JSON 正文，浏览器不用先发跨域询问，服务端不看内容类型。
 
 以前这两张表按游戏用户编号存。新服务第一次启动时把它们改名成 `account_config_legacy`、`account_skins_legacy`，再建空的新表。请求里同时带了 `account` 和 `userId` 的是新版小抄：库里按登录账号存，旧表里这个编号的那一行读写时并进新表，并完删掉。只带 `account` 的是旧版小抄，那时发的是用户编号，照旧读写旧表。
 
@@ -48,7 +48,14 @@ npm start
 
 ## 工单附件保留与清理
 
-工单存储在 `data/feedback-tickets.json`，附件存储在 `data/feedback-attachments/<token>/`。
+工单元数据存在 Postgres 表 `feedback_tickets`、`feedback_ticket_attachments`，附件文件在 `data/feedback-attachments/<token>/`。与账号接口相同，读环境变量 `DATABASE_URL`，未配置时工单接口会报错。
+
+若线上仍有旧的 `data/feedback-tickets.json`，部署新版本后在本目录执行一次导入，库里已有工单时会拒绝重复导入：
+
+```bash
+npm run migrate:feedback
+npm run migrate:feedback -- --apply
+```
 只有 `fixed`（已修复）和 `rejected`（不采纳）状态的附件会过期，完成后保留 30 天；后补上传的附件从上传时间起保留 30 天。
 修改处理说明或在两种结束状态之间切换不会重置期限。重新进入 `received` 或 `processing` 会取消清理计时，再次处理完成时重新计时。
 已有的结束工单缺少完成时间时，从首次检查起获得完整的 30 天保留期。
@@ -57,11 +64,28 @@ npm start
 
 门户工单管理登录在环境变量中配置 `FEEDBACK_ADMIN_USERNAME` 与 `FEEDBACK_ADMIN_PASSWORD`，调用 `POST /admin/feedback/login` 获取 `sessionToken`，后续管理接口在 `Authorization: Bearer` 里带上该令牌，有效期 24 小时。清理脚本等自动化仍可使用 `FEEDBACK_ADMIN_TOKEN`。保留标记和重新打开均无法恢复已经删除的文件。
 
+### 工单邮件通知
+
+配置 SMTP 后，新工单与补传附件会发信到管理邮箱；用户在提交时勾选邮件通知时，会先收到「已收到」确认信，管理端更新状态、公开说明、修复版本或更新日志链接后会再发进展邮件。
+
+| 变量 | 作用 |
+| --- | --- |
+| `FEEDBACK_SMTP_HOST` | SMTP 主机 |
+| `FEEDBACK_SMTP_PORT` | 端口，默认 `465` |
+| `FEEDBACK_SMTP_SECURE` | 是否 TLS，未设时 `465` 为 `true`，`587` 可设 `false` |
+| `FEEDBACK_SMTP_USER` / `FEEDBACK_SMTP_PASS` | 登录凭据，免密 SMTP 可只设主机与发件人 |
+| `FEEDBACK_SMTP_FROM` | 发件人，例如 `小抄反馈 <noreply@你的域名>` |
+| `FEEDBACK_ADMIN_NOTIFY_TO` | 管理通知收件人，多个用逗号或分号分隔 |
+| `FEEDBACK_PUBLIC_ORIGIN` | 用户进度页域名，默认 `https://xc.95chong.cn` |
+| `FEEDBACK_ADMIN_ORIGIN` | 管理台域名，默认 `https://95chong.cn`，用于邮件中的详情链接 |
+
+任一 SMTP 必填项缺失时不发信，接口照常；发信失败只打 `[feedback-mail]` 日志。
+
 服务监听成功后检查一次，之后每 24 小时检查一次。清理保留工单文字、处理说明、修复版本和附件名称，只删除附件文件并记录 `deletedAt`。
 公开查询不再给已清理附件返回下载地址，原下载地址返回 HTTP 410。删除失败不标记成功，下次检查重试。
 
 在仓库根目录可手动预览或执行，预览不会修改任何工单和附件。
-实际执行需先启动本地服务，并在命令终端设置与服务一致的 `FEEDBACK_ADMIN_TOKEN`（自定义端口也需设置相同的 `PORT`）；命令通过受保护的 `POST /admin/feedback-attachments/cleanup` 接口执行，避免独立进程并发改写工单 JSON：
+实际执行需先启动本地服务，并在命令终端设置与服务一致的 `FEEDBACK_ADMIN_TOKEN`（自定义端口也需设置相同的 `PORT`）；命令通过受保护的 `POST /admin/feedback-attachments/cleanup` 接口执行：
 
 ```bash
 npm run cleanup:feedback -w apps/server -- --dry-run

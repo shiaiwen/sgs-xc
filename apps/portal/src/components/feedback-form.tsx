@@ -11,7 +11,6 @@ import {
   type StagedFeedbackFile,
 } from "@/components/feedback-attachment-list";
 import {
-  FEEDBACK_ALLOWED_ATTACHMENT_ACCEPT,
   FEEDBACK_MAX_ATTACHMENT_BYTES,
   FEEDBACK_MAX_ATTACHMENTS,
   createFeedbackTicket,
@@ -31,14 +30,12 @@ const platformOptions: Array<{ value: FeedbackPlatform; label: string }> = [
   { value: "userscript", label: "浏览器" },
 ];
 
-const ALLOWED_ATTACHMENT_TYPES = FEEDBACK_ALLOWED_ATTACHMENT_ACCEPT.split(",");
+const contactKindOptions: Array<{ value: "qq" | "email"; label: string }> = [
+  { value: "qq", label: "QQ" },
+  { value: "email", label: "邮箱" },
+];
 
-function attachmentTypeAllowed(file: File): boolean {
-  const mime = String(file.type || "").split(";")[0].trim().toLowerCase();
-  if (mime && ALLOWED_ATTACHMENT_TYPES.includes(mime)) return true;
-  const lower = file.name.toLowerCase();
-  return /\.(png|jpe?g|webp|gif|pdf|txt)$/.test(lower);
-}
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isSameAttachment(left: File, right: File): boolean {
   return left.name === right.name && left.size === right.size;
@@ -48,9 +45,6 @@ function validateAttachment(file: File): string {
   if (file.size <= 0 || file.size > FEEDBACK_MAX_ATTACHMENT_BYTES) {
     return `${file.name} 超过 ${formatAttachmentSize(FEEDBACK_MAX_ATTACHMENT_BYTES)}`;
   }
-  if (!attachmentTypeAllowed(file)) {
-    return `${file.name} 类型不支持`;
-  }
   return "";
 }
 
@@ -58,13 +52,19 @@ export function FeedbackForm() {
   const fileInputId = useId();
   const bodyId = useId();
   const contactId = useId();
+  const notifyEmailId = useId();
+  const statusEmailId = useId();
   const typeLabelId = useId();
   const platformLabelId = useId();
+  const contactKindLabelId = useId();
 
   const [type, setType] = useState<FeedbackType>("bug");
   const [platform, setPlatform] = useState<FeedbackPlatform | "">("electron");
   const [body, setBody] = useState("");
+  const [contactType, setContactType] = useState<"qq" | "email">("qq");
   const [contact, setContact] = useState("");
+  const [notifyByEmail, setNotifyByEmail] = useState(false);
+  const [statusNotifyEmail, setStatusNotifyEmail] = useState("");
   const [files, setFiles] = useState<StagedFeedbackFile[]>([]);
   const [busy, setBusy] = useState(false);
   const [submitPhase, setSubmitPhase] = useState<"idle" | "ticket" | "attachments">("idle");
@@ -77,6 +77,20 @@ export function FeedbackForm() {
     } else {
       setPlatform("");
     }
+  }
+
+  function onContactTypeChange(next: "qq" | "email") {
+    setContactType(next);
+    setContact("");
+    if (next === "email") {
+      setNotifyByEmail(true);
+    }
+  }
+
+  function resolvedStatusNotifyEmail(): string {
+    if (!notifyByEmail) return "";
+    if (contactType === "email") return contact.trim();
+    return statusNotifyEmail.trim();
   }
 
   function addFiles(nextFiles: FileList | null) {
@@ -142,6 +156,17 @@ export function FeedbackForm() {
       setError("请选择使用方式");
       return;
     }
+    const statusEmail = resolvedStatusNotifyEmail();
+    if (notifyByEmail) {
+      if (!EMAIL_PATTERN.test(statusEmail)) {
+        setError(contactType === "email" ? "请填写有效邮箱" : "请填写接收进展邮件的邮箱");
+        return;
+      }
+    }
+    if (contactType === "email" && contact.trim() && !EMAIL_PATTERN.test(contact.trim())) {
+      setError("联系方式邮箱格式不正确");
+      return;
+    }
     setBusy(true);
     setSubmitPhase("ticket");
     try {
@@ -150,8 +175,10 @@ export function FeedbackForm() {
         body,
         clientVersion: "",
         platform: type === "bug" ? (platform as FeedbackPlatform) : platform,
-        contactType: "qq",
+        contactType,
         contact: contact.trim(),
+        notifyEmail: notifyByEmail,
+        statusNotifyEmail: statusEmail,
         website: "",
       });
       let uploadFailed = false;
@@ -249,7 +276,6 @@ export function FeedbackForm() {
             id={fileInputId}
             className="feedback-form__file"
             type="file"
-            accept={FEEDBACK_ALLOWED_ATTACHMENT_ACCEPT}
             multiple
             disabled={slotsLeft <= 0}
             onChange={(event) => {
@@ -266,8 +292,8 @@ export function FeedbackForm() {
           </label>
           <div className="feedback-form__upload-meta">
             <p className="feedback-form__hint">
-              可选，一次可多选，也可分多次添加；最多 {FEEDBACK_MAX_ATTACHMENTS} 个，单个不超过{" "}
-              {formatAttachmentSize(FEEDBACK_MAX_ATTACHMENT_BYTES)}。图片会出缩略图，点可看大图；PDF 与纯文本显示类型标记。
+              可选，一次可多选，也可分多次添加；不限后缀，最多 {FEEDBACK_MAX_ATTACHMENTS} 个，单个不超过{" "}
+              {formatAttachmentSize(FEEDBACK_MAX_ATTACHMENT_BYTES)}。图片可预览缩略图，其他格式显示为文件。
             </p>
             {files.length ? (
               <p className="feedback-form__hint">
@@ -280,14 +306,50 @@ export function FeedbackForm() {
         <FeedbackAttachmentList items={files} onRemove={removeFile} />
       </FormField>
 
-      <FormField label="QQ" htmlFor={contactId}>
-        <TextField
-          id={contactId}
-          inputMode="numeric"
-          placeholder="你的 QQ 号"
-          value={contact}
-          onChange={(event) => setContact(event.target.value)}
-        />
+      <FormField label="联系方式" labelId={contactKindLabelId}>
+        <div className="feedback-form__contact">
+          <RadioGroup
+            name="feedback-contact-type"
+            options={contactKindOptions}
+            value={contactType}
+            onChange={onContactTypeChange}
+            ariaLabelledBy={contactKindLabelId}
+          />
+          <TextField
+            id={contactId}
+            inputMode={contactType === "qq" ? "numeric" : "email"}
+            type={contactType === "email" ? "email" : "text"}
+            autoComplete={contactType === "email" ? "email" : "off"}
+            placeholder={contactType === "qq" ? "选填，你的 QQ 号" : "选填，方便联系你的邮箱"}
+            value={contact}
+            onChange={(event) => setContact(event.target.value)}
+          />
+        </div>
+      </FormField>
+
+      <FormField label="邮件通知" htmlFor={statusEmailId}>
+        <label className="feedback-form__checkbox" htmlFor={notifyEmailId}>
+          <input
+            id={notifyEmailId}
+            type="checkbox"
+            checked={notifyByEmail}
+            onChange={(event) => setNotifyByEmail(event.target.checked)}
+          />
+          <span>处理状态或公开说明有更新时，发邮件通知我</span>
+        </label>
+        {notifyByEmail && contactType === "qq" ? (
+          <TextField
+            id={statusEmailId}
+            type="email"
+            autoComplete="email"
+            placeholder="接收通知的邮箱"
+            value={statusNotifyEmail}
+            onChange={(event) => setStatusNotifyEmail(event.target.value)}
+          />
+        ) : null}
+        {notifyByEmail && contactType === "email" ? (
+          <p className="feedback-form__hint">通知将发往上方填写的邮箱。</p>
+        ) : null}
       </FormField>
 
       <input

@@ -38,8 +38,6 @@ export type CreateFeedbackResponse = {
 export const FEEDBACK_MAX_ATTACHMENTS = 5;
 /** 截图常为原图，单张 5MB 不够；上限只防恶意灌盘。 */
 export const FEEDBACK_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
-export const FEEDBACK_ALLOWED_ATTACHMENT_ACCEPT =
-  "image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain";
 
 function apiBase(): string {
   const fromEnv = process.env.NEXT_PUBLIC_FEEDBACK_API_BASE?.replace(/\/$/, "");
@@ -61,7 +59,9 @@ export async function createFeedbackTicket(payload: {
   platform: FeedbackPlatform | "";
   contactType: "qq" | "email";
   contact: string;
+  /** 为 true 时配合 statusNotifyEmail 向用户发送状态变化邮件。 */
   notifyEmail?: boolean;
+  statusNotifyEmail?: string;
   website?: string;
 }): Promise<CreateFeedbackResponse> {
   const response = await fetch(`${apiBase()}/api/feedback`, {

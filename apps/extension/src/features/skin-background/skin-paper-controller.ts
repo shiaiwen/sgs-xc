@@ -10,7 +10,6 @@ import {
 } from '../../adapters/laya-object-locator.ts';
 import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import type { GameEventBus } from '../../runtime/game-event-bus.ts';
-import { detectSettlementBlockingInput } from '../../runtime/native-hud-post-game-guard.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { showToast } from '../../ui/toast/show-toast.ts';
 import { isFavoriteInUse } from './favorite-in-use.ts';
@@ -176,6 +175,8 @@ export function installSkinPaperController(
 
   /** 正在读的上传文件。几处同时要同一个文件时共用一次读取，免得后读完的把先读完、正在画的地址撤掉。 */
   const uploadLoads = new Map<string, Promise<string>>();
+  /** 同一张网络原图也共用临时地址，场景同步不能撤销仍在显示的贴图地址。 */
+  const remoteLoads = new Map<string, Promise<string>>();
 
   /** 按账号和编号下载云端文件，同一背景共用播放地址。 */
   async function resolveUploadedResource(resource: Partial<BackgroundResource>, url: string): Promise<Partial<BackgroundResource>> {
@@ -210,16 +211,31 @@ export function installSkinPaperController(
     const url = String(resource.url || '').trim();
     if (isUploadedBackgroundUrl(url)) return resolveUploadedResource(resource, url);
     if (!url.startsWith('http://') && !url.startsWith('https://')) return resource;
-    try {
-      const found = await fetchSkinImage(url).catch(() => null);
-      const fetchUrl = found?.url || url;
-      const response = found?.response ?? await fetch(fetchUrl);
-      if (!response.ok) return resource;
-      const blob = await response.blob();
-      revokeRuntimeBlobUrl();
-      runtimeBlobUrl = URL.createObjectURL(blob);
-      runtimeBlobSourceUrl = url;
+    const account = paperAccountId();
+    if (runtimeBlobUrl && runtimeBlobSourceUrl === url && runtimeBlobAccount === account) {
       return { ...resource, url: runtimeBlobUrl };
+    }
+    try {
+      const key = `${account}:${url}`;
+      let loading = remoteLoads.get(key);
+      if (!loading) {
+        loading = (async () => {
+          const found = await fetchSkinImage(url).catch(() => null);
+          const fetchUrl = found?.url || url;
+          const response = found?.response ?? await fetch(fetchUrl);
+          if (!response.ok || disposed || paperAccountId() !== account) return '';
+          const blob = await response.blob();
+          if (runtimeBlobUrl && runtimeBlobSourceUrl === url && runtimeBlobAccount === account) return runtimeBlobUrl;
+          revokeRuntimeBlobUrl();
+          runtimeBlobUrl = URL.createObjectURL(blob);
+          runtimeBlobSourceUrl = url;
+          runtimeBlobAccount = account;
+          return runtimeBlobUrl;
+        })().finally(() => remoteLoads.delete(key));
+        remoteLoads.set(key, loading);
+      }
+      const playableUrl = await loading;
+      return playableUrl ? { ...resource, url: playableUrl } : resource;
     } catch (error) {
       console.warn('[皮肤做背景] 背景资源拉取失败，仍尝试原地址:', error);
       return resource;
@@ -252,10 +268,9 @@ export function installSkinPaperController(
     return !leavingMatch && Boolean(locator.gameScene());
   }
 
-  /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。战绩等结算窗打开时一律先收起，避免原画挡 UI。 */
+  /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。结算窗在背景层之上，这里不收背景。 */
   function shouldShow(): boolean {
     if (!hasStoredPicture()) return false;
-    if (detectSettlementBlockingInput(globalObject)) return false;
     if (configStore.get('skin.allPaper') === true) return true;
     return inMatch();
   }
@@ -281,6 +296,8 @@ export function installSkinPaperController(
   function onSceneSwitchRequest(sceneName: string): void {
     leavingMatch = !isMatchSceneName(locator, sceneName);
     if (leavingMatch && !shouldShow()) hideBackground();
+    // 旁观退出时新场景尚未建好，先让页面底层也铺自己的图，接住过渡期间的透明画布。
+    else if (leavingMatch && shouldShow()) syncDomPageBackgrounds(true);
   }
 
   function reloadAccountBackground(): void {
@@ -1221,9 +1238,11 @@ export function installSkinPaperController(
       return;
     }
     const payload = { url, type: Number(res?.type) || 0 };
-    const inTable = Boolean(locator.gameScene());
-    const hallAllPaper = configStore.get('skin.allPaper') === true && !inTable;
-    if (inTable) {
+    const inTable = !leavingMatch && Boolean(locator.gameScene());
+    const allPaper = configStore.get('skin.allPaper') === true;
+    const hallAllPaper = allPaper && !inTable;
+    // 全局背景在牌局里就预先铺好页面底层，退出时无需等 DOM 图片重新加载。
+    if (inTable && !allPaper) {
       viewportPageBackground.applyMargins(payload);
     } else {
       viewportPageBackground.apply(payload);
@@ -1282,6 +1301,16 @@ export function installSkinPaperController(
     });
     if (!show) {
       hideBackground();
+      return true;
+    }
+    // 已经挂着的背景只补盖游戏底图，不要卸下来重画，否则结算时会闪出默认图。
+    if (renderer.isMounted()) {
+      await renderer.syncSceneVisibility(true, configStore.get('skin.allPaper') === true);
+      if (!shouldShow()) {
+        hideBackground();
+        return true;
+      }
+      syncDomPageBackgrounds(true);
       return true;
     }
     let applied = await renderer.setEnabled(true);
@@ -1424,17 +1453,6 @@ export function installSkinPaperController(
     if (backgroundHooksStarted) return;
     backgroundHooksStarted = true;
     watchWindowShow(locator, patcher, tasks, ['ChangeSkinWindow'], () => onChangeSkinWindow(), globalObject);
-    watchWindowShow(
-      locator,
-      patcher,
-      tasks,
-      ['GameZhanJiWindow', 'GameResultWindow', 'GameMvpWindow', 'GeneralOpenResultWindow'],
-      () => {
-        if (!shouldShow()) hideBackground();
-        else void syncVisibility();
-      },
-      globalObject
-    );
     watchSceneSwitchRequest(locator, patcher, tasks, onSceneSwitchRequest, globalObject);
     warmMatchBackgroundFile();
     watchSceneSwitch(

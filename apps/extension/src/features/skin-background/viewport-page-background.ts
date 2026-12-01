@@ -7,6 +7,7 @@ import { DOM_LAYA_HOST_Z_INDEX, DOM_PAGE_BG_Z_INDEX } from '../../const/stage.ts
 
 const MARKER = 'data-xc-viewport-page-bg';
 const HOST_ID = 'xcViewportPageBgHost';
+const SHELL_IMAGE_ID = 'xcViewportShellBgImage';
 const HTML_CLASS = 'xc-skin-page-bg';
 const STYLE_ID = 'xc-skin-page-bg-style';
 
@@ -162,6 +163,23 @@ export function getViewportPageBackground(): ViewportPageBackground {
 export function createViewportPageBackground(): ViewportPageBackground {
   let activeUrl = '';
   let media: HTMLImageElement | HTMLVideoElement | null = null;
+  let shellImage: HTMLImageElement | null = null;
+
+  function coverShellBackground(url: string): void {
+    const shell = document.getElementById('bgDiv');
+    if (!shell) return;
+    if (shellImage?.isConnected && shellImage.src === new URL(url, document.baseURI).href) return;
+    shellImage?.remove();
+    const image = document.createElement('img');
+    image.id = SHELL_IMAGE_ID;
+    image.alt = '';
+    image.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;pointer-events:none;opacity:0';
+    image.onload = () => { if (shellImage === image) image.style.opacity = '1'; };
+    image.onerror = () => { if (shellImage === image) { image.remove(); shellImage = null; } };
+    shell.appendChild(image);
+    shellImage = image;
+    image.src = url;
+  }
 
   function removeHostMedia(): void {
     const node = media;
@@ -169,10 +187,14 @@ export function createViewportPageBackground(): ViewportPageBackground {
     if (node?.getAttribute(MARKER) === '1') node.remove();
   }
 
-  function clear(): void {
+  function clear(removeShellImage = true): void {
     activeUrl = '';
     removeHostMedia();
     clearCssHosts();
+    if (removeShellImage) {
+      shellImage?.remove();
+      shellImage = null;
+    }
   }
 
   function applyMargins(resource: ViewportPageBackgroundResource): void {
@@ -181,6 +203,7 @@ export function createViewportPageBackground(): ViewportPageBackground {
       clear();
       return;
     }
+    coverShellBackground(url);
     if (activeUrl === url && document.documentElement.classList.contains(HTML_CLASS) && !media) return;
     removeHostMedia();
     activeUrl = url;
@@ -196,6 +219,7 @@ export function createViewportPageBackground(): ViewportPageBackground {
       clear();
       return;
     }
+    coverShellBackground(url);
     const typeNum = Number(resource.type);
     if (activeUrl === url && media?.isConnected && document.documentElement.classList.contains(HTML_CLASS)) {
       if (typeNum === BACKGROUND_RESOURCE_TYPE_VIDEO && media instanceof HTMLVideoElement) {
@@ -203,7 +227,7 @@ export function createViewportPageBackground(): ViewportPageBackground {
       }
       return;
     }
-    clear();
+    clear(false);
     activeUrl = url;
     ensureStyleSheet();
     document.documentElement.classList.add(HTML_CLASS);

@@ -8,9 +8,14 @@ export const READY_TTL_MS = 15 * 60 * 1000;
 export const VERIFY_BEFORE_MS = 60_000;
 export const VERIFY_AFTER_MS = 5 * 60_000;
 export const VERIFY_GRACE_MS = 15 * 60_000;
+export const VERIFY_LATE_MS = 48 * 60 * 60_000;
+export const ACTIVITY_SETTLEMENT_END_MS = ACTIVITY_END_MS + VERIFY_LATE_MS;
 export const TERMINAL_RETENTION_MS = 7 * 24 * 60 * 60_000;
 export const MAX_RESET_DISTANCE_MS = 36 * 60 * 60_000;
+/** 接收次数统计只留很小的重叠，避免把游戏已计入的绑定再算一遍。 */
 export const CLOCK_SKEW_MS = 5_000;
+/** 玩家电脑时间常比服务器快几十秒。接纳上报和帮绑时刻用这个范围，不能拿去放宽接收次数统计。 */
+export const CLIENT_CLOCK_SKEW_MS = 2 * 60 * 1000;
 export const VERIFY_DIRECTION_GIVE = 2;
 export const VERIFY_DIRECTION_RECEIVE = 1;
 export const ACTIVITY_LOCK_NAMESPACE = 195287;
@@ -26,6 +31,11 @@ export const INVITE_CODE_PATTERN = /^[A-Za-z0-9]{8}$/;
 /** 活动时间和运维开关必须同时允许，客户端不能用自报时间延长活动。 */
 export function isActivityOpen(now = Date.now()) {
   return process.env.ANNIVERSARY_ASSIST_ENABLED !== 'false' && now >= ACTIVITY_START_MS && now <= ACTIVITY_END_MS;
+}
+
+/** 活动结束后只允许查询和结算已派发任务，不能继续派单。 */
+export function isActivitySettling(now = Date.now()) {
+  return process.env.ANNIVERSARY_ASSIST_ENABLED !== 'false' && now > ACTIVITY_END_MS && now <= ACTIVITY_SETTLEMENT_END_MS;
 }
 
 /** 服务自己的每日上限使用固定北京时间日界，不能由客户端改变 resetAt 来重置。 */

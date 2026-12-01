@@ -47,6 +47,7 @@ import {
 } from './skin-runtime.ts';
 import { readOfficialBackgroundChoice, saveOfficialBackgroundChoice } from './skin-background-document.ts';
 import { PAPER_LOBBY_SCENE_NAMES } from '../../const/paper-all-paper-scene.ts';
+import { coverNativeWallpaper, nativeWallpaperCovered, presentedWallpaperUrl } from './skin-background-native-cover.ts';
 import { mayAttachWallPaperMenuExtension } from './skin-background-session.ts';
 import {
   dedupeWallPaperThemeItems,
@@ -62,11 +63,11 @@ import {
   preserveWallPaperThemeExpansion
 } from './wallpaper-theme-tag-tabs.ts';
 const CHOICE_STORAGE_SUFFIX = '::XC_OFFICIAL_BACKGROUND_CHOICE';
-/** 游戏背景层放静态图的方法，第二个参数表示是不是皮肤图。 */
-const BACKGROUND_LAYER_IMAGE_METHOD = 'O';
+/** 旧版游戏背景层放静态图的方法；新版的混淆名会随包体改变。 */
+const BACKGROUND_LAYER_LEGACY_IMAGE_METHOD = 'O';
 const BACKGROUND_LAYER_LIVE_SKIN_METHOD = 'SetBgLiveEffect';
-/** 背景层放静态图、主题骨骼动画、动态皮肤的三个方法。 */
-const BACKGROUND_LAYER_SHOW_METHODS = [BACKGROUND_LAYER_IMAGE_METHOD, 'wt', BACKGROUND_LAYER_LIVE_SKIN_METHOD];
+/** 背景层放主题骨骼动画、动态皮肤的方法。 */
+const BACKGROUND_LAYER_EFFECT_METHODS = ['wt', BACKGROUND_LAYER_LIVE_SKIN_METHOD];
 const BACKGROUND_REQUEST_URL = /\/sgs_ccon(?:[?#]|$)/;
 const BACKGROUND_REQUEST_BODY = /GAME_BG_(?:STRUCT|USEID)/;
 const LOCK_NODE_NAMES = ['maskLock', 'tagLock', 'lbPowerVal', 'vipImg'];
@@ -123,6 +124,8 @@ export function installOfficialBackgroundController(
   const itemMethodRestores: Array<() => void> = [];
   const preparedMenus = new Set<UnknownRecord>();
   const guardedLayers = new WeakSet<UnknownRecord>();
+  const guardedBgImages = new WeakSet<UnknownRecord>();
+  const bgLoadListenerOwner = {};
   /** 首页、房间列表各自的底图，按页面名记。 */
   const lobbyImages = new Map<string, string>();
   /** 进牌局前背景层上的图，要去的页面没记过底图时用它。 */
@@ -221,22 +224,92 @@ export function installOfficialBackgroundController(
   }
 
   /** 游戏放静态图时第二个参数表示是不是皮肤图；动态皮肤走单独的方法。 */
-  function isSkinLayerCall(name: string, args: unknown[]): boolean {
-    return name === BACKGROUND_LAYER_LIVE_SKIN_METHOD || (name === BACKGROUND_LAYER_IMAGE_METHOD && Boolean(args[1]));
+  function isSkinLayerCall(name: string, args: unknown[], imageMethod: string): boolean {
+    return name === BACKGROUND_LAYER_LIVE_SKIN_METHOD || (name === imageMethod && Boolean(args[1]));
+  }
+
+  /** 根据实际铺图代码识别混淆方法名，不能依赖开发时保存的游戏包。 */
+  function backgroundLayerImageMethod(layer: UnknownRecord): string | null {
+    let prototype = prototypeOf(layer);
+    for (let depth = 0; prototype && depth < 3; depth += 1) {
+      for (const name of Object.getOwnPropertyNames(prototype)) {
+        if (name === 'constructor') continue;
+        const method = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+        if (typeof method !== 'function') continue;
+        const source = String(method);
+        if (source.includes('addDrawChild') && /\.bg\.skin\s*=/.test(source)) return name;
+      }
+      prototype = prototypeOf(prototype);
+    }
+    return typeof layer[BACKGROUND_LAYER_LEGACY_IMAGE_METHOD] === 'function'
+      ? BACKGROUND_LAYER_LEGACY_IMAGE_METHOD
+      : null;
+  }
+
+  /** 底图异步加载完成时，游戏可能重新显示背景层；在同一次事件里盖回自己的图。 */
+  function guardBackgroundLoadComplete(layer: UnknownRecord): void {
+    const bg = asRecord(layer.bg);
+    const complete = asRecord(asRecord(globalObject.Laya)?.Event)?.COMPLETE;
+    if (!bg || guardedBgImages.has(bg) || typeof complete !== 'string') return;
+    guardedBgImages.add(bg);
+    const onComplete = () => {
+      skinTrace('wallpaper-layer-loaded', {
+        scene: locator.scene()?.SceneName,
+        allPaper: keepsCustomBackground(),
+        skin: bg.skin,
+        bgVisible: bg.visible,
+        bgSpriteVisible: asRecord(layer.bgSprite)?.visible
+      });
+      if (keepsCustomBackground() && (nativeWallpaperCovered() || presentedWallpaperUrl())) coverNativeWallpaper();
+    };
+    callMethod(bg, 'on', complete, bgLoadListenerOwner, onComplete);
+    cleanups.push(() => callMethod(bg, 'off', complete, bgLoadListenerOwner, onComplete));
   }
 
   /** 只包这一个背景层实例：游戏往上放图时分清主题和皮肤，牌局外不让皮肤图盖上去。 */
   function guardBackgroundLayer(): void {
     const layer = locator.layer('BackgroundLayer');
     if (!layer || guardedLayers.has(layer)) return;
+    const imageMethod = backgroundLayerImageMethod(layer);
+    if (!imageMethod) {
+      skinTrace('wallpaper-layer-image-method-missing', { scene: locator.scene()?.SceneName });
+      return;
+    }
     guardedLayers.add(layer);
-    skinTrace('wallpaper-layer-guarded', { skin: asRecord(layer.bg)?.skin, scene: locator.scene()?.SceneName });
-    for (const name of BACKGROUND_LAYER_SHOW_METHODS) {
+    skinTrace('wallpaper-layer-guarded', { imageMethod, skin: asRecord(layer.bg)?.skin, scene: locator.scene()?.SceneName });
+    guardBackgroundLoadComplete(layer);
+    // 旁观退出时游戏会清掉背景层上的子节点，自己的图被一起摘掉，默认图就会露出来。清完立刻挂回去。
+    let puttingWallpaperBack = false;
+    for (const name of ['removeChild', 'removeChildAt', 'removeChildren']) {
       overrideItemInstanceMethod(layer, name, (original) => function (this: UnknownRecord, ...args: unknown[]) {
-        const skinCall = isSkinLayerCall(name, args);
+        // 视频没有可交给静态铺图方法的地址，摘节点前要记住它仍在显示。
+        const hadOwnWallpaper = nativeWallpaperCovered() || Boolean(presentedWallpaperUrl());
+        const removed = original.apply(this, args);
+        if (hadOwnWallpaper) skinTrace('wallpaper-layer-remove', { name, scene: locator.scene()?.SceneName, allPaper: keepsCustomBackground() });
+        if (hadOwnWallpaper && !puttingWallpaperBack) {
+          puttingWallpaperBack = true;
+          try {
+            coverNativeWallpaper();
+          } finally {
+            puttingWallpaperBack = false;
+          }
+        }
+        return removed;
+      });
+    }
+    for (const name of [imageMethod, ...BACKGROUND_LAYER_EFFECT_METHODS]) {
+      overrideItemInstanceMethod(layer, name, (original) => function (this: UnknownRecord, ...args: unknown[]) {
+        const skinCall = isSkinLayerCall(name, args, imageMethod);
+        const ownUrl = presentedWallpaperUrl();
+        const requestedUrl = args[0];
+        // 静态底图改成自己的地址。游戏就算把这张图显示出来，也不是默认图。
+        if (ownUrl && name === imageMethod && !skinCall) args[0] = ownUrl;
         skinTrace('wallpaper-layer-call', {
           name,
+          requestedUrl,
           url: args[0],
+          ownUrlReady: Boolean(ownUrl),
+          allPaper: keepsCustomBackground(),
           skin: skinCall,
           outsideMatch: outsideMatch(),
           scene: locator.scene()?.SceneName
@@ -245,11 +318,18 @@ export function installOfficialBackgroundController(
           // 只有牌局会放皮肤图和动态皮肤；主题动画别的页面也用来放自己的底图，不能挡。
           if (skinCall) return undefined;
           layerShowsMatchWallpaper = false;
-          return original.apply(this, args);
+          const shown = original.apply(this, args);
+          if (name === imageMethod) guardBackgroundLoadComplete(this);
+          // 全局背景开着时，游戏刚铺上的默认图要马上盖住。图本身留着，离开牌局还能显示。
+          if (keepsCustomBackground() && (nativeWallpaperCovered() || presentedWallpaperUrl())) coverNativeWallpaper();
+          return shown;
         }
         if (!layerShowsMatchWallpaper) imageBeforeMatch = asRecord(this.bg)?.skin;
         layerShowsMatchWallpaper = true;
-        return original.apply(this, args);
+        const shown = original.apply(this, args);
+        if (name === imageMethod) guardBackgroundLoadComplete(this);
+        if (keepsCustomBackground() && (nativeWallpaperCovered() || presentedWallpaperUrl())) coverNativeWallpaper();
+        return shown;
       });
     }
   }
@@ -265,14 +345,24 @@ export function installOfficialBackgroundController(
    * 离开牌局时马上撤掉牌局放的皮肤图、动态皮肤和主题动画，换上要去的那一页的底图。
    * 游戏要等新页面加载完才换底图，这之前动态背景一直在放。
    */
+  /** 全局背景开着时，离开牌局不要先换上大厅默认图，否则会闪一下。 */
+  function keepsCustomBackground(): boolean {
+    return configStore.get('skin.skinPaper') === true && configStore.get('skin.allPaper') === true;
+  }
+
   function dropMatchWallpaper(targetScene: string): void {
     guardBackgroundLayer();
     const layer = locator.layer('BackgroundLayer');
     if (!layer || !layerShowsMatchWallpaper || !outsideMatch()) return;
     layerShowsMatchWallpaper = false;
     callMethod(layer, 'RemovebgEffect');
+    if (keepsCustomBackground()) {
+      if (nativeWallpaperCovered() || presentedWallpaperUrl()) coverNativeWallpaper();
+      return;
+    }
     const image = lobbyImages.get(targetScene) ?? imageBeforeMatch;
-    if (image) callMethod(layer, BACKGROUND_LAYER_IMAGE_METHOD, image);
+    const imageMethod = backgroundLayerImageMethod(layer);
+    if (image && imageMethod) callMethod(layer, imageMethod, image);
   }
 
   function settleWallpaper(): void {
@@ -1057,6 +1147,8 @@ export function installOfficialBackgroundController(
   /** 场景就绪后安装拦截；小抄页签在大厅就绪后静默挂上。 */
   function sync(): void {
     installGlobalGuards();
+    // 背景层一出现就接管铺图；旁观退出的切场景通知可能晚于游戏第一次重铺底图。
+    if (keepsCustomBackground()) guardBackgroundLayer();
     if (!shouldEnableWallpaperMenuHooks()) {
       const topMenu = findTopMenu();
       if (topMenu) {
@@ -1092,6 +1184,7 @@ export function installOfficialBackgroundController(
   traceWallPaperAttach('installed');
   if (isBackgroundUiScene(locator, globalObject)) {
     installGlobalGuards();
+    if (keepsCustomBackground()) guardBackgroundLayer();
     queueEnableWallPaperHooks();
   }
   tasks.later(() => scheduleSync(), 0);

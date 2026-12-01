@@ -83,6 +83,7 @@ export async function syncAnniversaryAssist(
   const json = await postAnniversaryAssist(scope, {
     action: 'sync',
     claimBeforeBind: input.claimBeforeBind ?? true,
+    supportsReleasedVerify: true,
     ready: input.ready,
     receipts: input.receipts ?? [],
     bindAttempts: input.bindAttempts ?? [],

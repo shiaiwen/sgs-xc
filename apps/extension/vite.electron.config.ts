@@ -25,6 +25,7 @@ export default defineConfig({
     __XIAOCHAO_ACCOUNT_CONFIG_URL__: JSON.stringify(
       devFast ? ACCOUNT_CONFIG_LOCAL_URL : ACCOUNT_CONFIG_REMOTE_URL
     ),
+    __XIAOCHAO_ANNIVERSARY_ASSIST_URL__: JSON.stringify(process.env.XC_ANNIVERSARY_ASSIST_URL?.trim() || ''),
     __XIAOCHAO_PORTAL_ORIGIN__: JSON.stringify(
       devFast ? AUTHOR_TIP_PORTAL_ORIGIN_LOCAL : AUTHOR_TIP_PORTAL_ORIGIN_REMOTE
     ),
