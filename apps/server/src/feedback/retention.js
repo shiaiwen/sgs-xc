@@ -3,7 +3,7 @@ export const FEEDBACK_ATTACHMENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** 两种结束状态共用一个保留期，结束状态互换不重新计时。 */
 export function isFeedbackCompleted(ticket) {
-  return ticket.status === 'fixed' || ticket.status === 'rejected';
+  return ticket.status === 'fixed' || ticket.status === 'closed' || ticket.status === 'rejected';
 }
 
 /** 状态更新时维护完成时间；重新打开会取消计时，再次结束才开始新的保留期。 */

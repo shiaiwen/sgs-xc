@@ -92,7 +92,8 @@ async function onVersionClick(): Promise<void> {
     type="button"
     class="xiaochao-block-entry xiaochao-block-entry--center xiaochao-version-entry"
     :class="{ 'xiaochao-version-entry--update': snapshot.hasUpdate }"
-    :data-tooltip="tooltip"
+    :title="label"
+    :data-tooltip="`${label}：${tooltip}`"
     @click="onVersionClick"
   >
     <svg viewBox="0 0 24 24" aria-hidden="true">

@@ -4,9 +4,11 @@
  */
 import './userscript-preboot.ts';
 import { runUserscriptBootstrap } from './userscript-bootstrap.ts';
+import { installUserscriptDevHotReload } from '../runtime/userscript-dev-hot-reload.ts';
 
 try {
   runUserscriptBootstrap();
+  installUserscriptDevHotReload();
 } catch (error: unknown) {
   const startup = (globalThis as Record<string, unknown>).__XIAOCHAO_STARTUP__ as
     | Record<string, unknown>

@@ -561,10 +561,18 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
 
   function showUploadPreview(item: UnknownRecord, url: string): void {
     if (!url || item.destroyed === true) return;
-    const data = asRecord(item.data);
-    if (!data) return;
-    data.IconURL = url;
-    callMethod(item, 'updateUI');
+    // 上传图片和视频截图都是 blob 地址；原生壁纸格子无法按扩展名识别它们。
+    // 和普通收藏一样转成缩略 data URL，由已有的 IMAGE 加载补丁处理。
+    void resolveFavoriteListThumbDataUrl(url).then((dataUrl) => {
+      if (!dataUrl || item.destroyed === true) return;
+      const data = asRecord(item.data);
+      if (!data) return;
+      data.IconURL = dataUrl;
+      callMethod(item, 'updateUI');
+    }).catch((error) => {
+      skinTrace('upload-preview-failed', { error: String(error) });
+      console.warn('[小抄背景] 上传背景预览加载失败:', error);
+    });
   }
 
   /** 提示文字放在上传格子下面那一行开始的空白里。 */

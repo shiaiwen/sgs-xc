@@ -1,10 +1,8 @@
 /**
- * 本地开发加载器：油猴里只装这一个，它用 @require 读本机打好的整份脚本。
- * 油猴每次进页面都会重新读本地文件，改完代码刷新页面就是最新的，不用再点更新。
- * 前提是浏览器扩展页给油猴打开「允许访问文件网址」。
+ * 本地开发加载器：扩展接口读取本机完整构建并注入游戏页面。
+ * 加载器不随小抄热替换而卸载，启动失败后仍可接收下一份修复。
  */
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { liveLoaderSource } from './userscript-dev-live-loader.js';
 import {
   USERSCRIPT_DEV_LOADER_NAME,
   USERSCRIPT_EXCLUDES,
@@ -12,24 +10,26 @@ import {
   USERSCRIPT_NAMESPACE
 } from '../src/const/userscript-meta.ts';
 
-/** 加载器本身不再变化，版本号固定，油猴不会提示更新。 */
-const LOADER_VERSION = '1.0.0';
+/** 加载器权限发生变化时升级版本，需在油猴中更新一次。 */
+const LOADER_VERSION = '2.0.0';
 
-export function createUserscriptDevLoader(root) {
-  const scriptUrl = pathToFileURL(path.join(root, 'dist', 'userscript', 'xiaochao.user.js')).href;
+export function createUserscriptDevLoader() {
   const lines = [
     '// ==UserScript==',
     `// @name         ${USERSCRIPT_DEV_LOADER_NAME}`,
     `// @namespace    ${USERSCRIPT_NAMESPACE}`,
     `// @version      ${LOADER_VERSION}`,
-    '// @description  本地开发：每次进页面读取本机最新打包的小抄',
+    '// @description  本地开发热更新：大厅自动加载新构建，无需重新登录',
     ...USERSCRIPT_MATCHES.map((pattern) => `// @match        ${pattern}`),
     ...USERSCRIPT_EXCLUDES.map((pattern) => `// @exclude      ${pattern}`),
-    `// @require      ${scriptUrl}`,
-    '// @grant        none',
+    '// @grant        GM_xmlhttpRequest',
+    '// @grant        GM_addElement',
+    '// @grant        GM_registerMenuCommand',
+    '// @grant        unsafeWindow',
+    '// @connect      127.0.0.1',
     '// @run-at       document-start',
     '// ==/UserScript==',
-    ''
+    liveLoaderSource(), ''
   ];
   return lines.join('\n');
 }

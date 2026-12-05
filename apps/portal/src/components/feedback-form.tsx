@@ -31,8 +31,8 @@ const platformOptions: Array<{ value: FeedbackPlatform; label: string }> = [
 ];
 
 const contactKindOptions: Array<{ value: "qq" | "email"; label: string }> = [
+  { value: "email", label: "邮箱（推荐）" },
   { value: "qq", label: "QQ" },
-  { value: "email", label: "邮箱" },
 ];
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -61,7 +61,7 @@ export function FeedbackForm() {
   const [type, setType] = useState<FeedbackType>("bug");
   const [platform, setPlatform] = useState<FeedbackPlatform | "">("electron");
   const [body, setBody] = useState("");
-  const [contactType, setContactType] = useState<"qq" | "email">("qq");
+  const [contactType, setContactType] = useState<"qq" | "email">("email");
   const [contact, setContact] = useState("");
   const [notifyByEmail, setNotifyByEmail] = useState(false);
   const [statusNotifyEmail, setStatusNotifyEmail] = useState("");
@@ -82,9 +82,6 @@ export function FeedbackForm() {
   function onContactTypeChange(next: "qq" | "email") {
     setContactType(next);
     setContact("");
-    if (next === "email") {
-      setNotifyByEmail(true);
-    }
   }
 
   function resolvedStatusNotifyEmail(): string {
@@ -306,7 +303,10 @@ export function FeedbackForm() {
         <FeedbackAttachmentList items={files} onRemove={removeFile} />
       </FormField>
 
-      <FormField label="联系方式" labelId={contactKindLabelId}>
+      <div className="feedback-form__email-guide">
+        <strong>推荐留下邮箱，处理进展直接通知你</strong>
+        <p>填写邮箱并勾选下方邮件通知，提交后会收到确认邮件；需要补充信息、收到答复或问题修复时，也会邮件提醒。</p>
+      <FormField label="联系方式（选填）" labelId={contactKindLabelId}>
         <div className="feedback-form__contact">
           <RadioGroup
             name="feedback-contact-type"
@@ -320,14 +320,14 @@ export function FeedbackForm() {
             inputMode={contactType === "qq" ? "numeric" : "email"}
             type={contactType === "email" ? "email" : "text"}
             autoComplete={contactType === "email" ? "email" : "off"}
-            placeholder={contactType === "qq" ? "选填，你的 QQ 号" : "选填，方便联系你的邮箱"}
+            placeholder={contactType === "qq" ? "选填，你的 QQ 号" : "推荐填写常用邮箱，如 123456@qq.com"}
             value={contact}
             onChange={(event) => setContact(event.target.value)}
           />
         </div>
       </FormField>
 
-      <FormField label="邮件通知" htmlFor={statusEmailId}>
+      <FormField label="邮件通知" htmlFor={notifyEmailId}>
         <label className="feedback-form__checkbox" htmlFor={notifyEmailId}>
           <input
             id={notifyEmailId}
@@ -335,7 +335,7 @@ export function FeedbackForm() {
             checked={notifyByEmail}
             onChange={(event) => setNotifyByEmail(event.target.checked)}
           />
-          <span>处理状态或公开说明有更新时，发邮件通知我</span>
+          <span>接收提交确认和后续处理进展邮件</span>
         </label>
         {notifyByEmail && contactType === "qq" ? (
           <TextField
@@ -351,6 +351,8 @@ export function FeedbackForm() {
           <p className="feedback-form__hint">通知将发往上方填写的邮箱。</p>
         ) : null}
       </FormField>
+        <p className="feedback-form__hint">不留邮箱也可提交，请保存提交后的专属进度链接，自行查看处理结果。仅留 QQ 号无法接收邮件提醒。</p>
+      </div>
 
       <input
         className="feedback-form__honeypot"

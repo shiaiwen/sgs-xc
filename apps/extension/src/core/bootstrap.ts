@@ -81,6 +81,7 @@ import { installAutoHgController } from '../features/auto-hg';
 import { installAutoBotController } from '../features/auto-bot';
 import { installUpdateNoticeController } from '../features/update-notice';
 import { installGiftCodeController } from '../features/gift-code';
+import { installCustomRechargeController } from '../features/discount-recharge/custom-recharge-controller';
 import { installSecKillController } from '../features/sec-kill/sec-kill-controller';
 import { installRuntimeSearchController } from '../features/runtime-search';
 import { installHandSortController } from '../features/cards/hand-sort-controller';
@@ -384,6 +385,7 @@ function startXiaochaoCore(
   // skinPaper 与 officialBackground 互相引用菜单扩展，先占位再回填
   let officialBackground: OfficialBackgroundController | undefined;
   const skinPaper = installSkinPaperController(configStore, {
+    platform: platform.platform,
     selfSeatId: () => seatStateStore.getSnapshot().selfSeatId,
     syncWallpaperMenu: () => officialBackground?.sync(),
     prepareOfficialSkinTab: (menu) => officialBackground?.prepareOfficialSkinTab(menu),
@@ -432,6 +434,11 @@ function startXiaochaoCore(
     shanhetu.filterMessage,
     roomSeatIpGuard.filterMessage
   ];
+  try {
+    lifecycle.register(installCustomRechargeController(window, () => configStore.account()));
+  } catch (error) {
+    console.error('[xiaochao] 自定义充值入口初始化失败', error);
+  }
   let accountActionsStarted = false;
   function startAccountActions(): void {
     if (accountActionsStarted) return;
@@ -566,4 +573,3 @@ const DEFAULT_PANEL_LAYOUT: XiaochaoPanelLayout = {
   width: '250px',
   fontFamily: 'system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Noto Sans SC",Arial,sans-serif'
 };
-

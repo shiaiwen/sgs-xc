@@ -225,7 +225,11 @@ export function getSpell3483PileCount(): number {
   return pilePackCount3483;
 }
 
-export function noteSeatCardColor(seatId: number, color: number): void {
+export function noteSeatCardColor(seatId: number, color: number, newJudgment = false): void {
+  if (newJudgment) {
+    judgmentsBySeat.delete(seatId);
+    shownJudgeBySeat.delete(seatId);
+  }
   if (color === COLOR_RED || color === COLOR_BLACK) colorBySeat.set(seatId, color);
 }
 
@@ -524,16 +528,11 @@ export function hasShownJudgeCard(seatId: number): boolean {
   return (shownJudgeBySeat.get(seatId)?.length ?? 0) > 0 || lastJudgeCardId !== null;
 }
 
-/**
- * 判定牌收进手牌。
- * 颜色已知就挑同色的；颜色没记上（椒遇这类新技能不给私有颜色）就退回展示区里
- * 还在的判定牌。张数对不上时按从新到旧取够——宁可把展示区里的牌认成这张，
- * 也不能让它掉成「可能牌」。
- */
+/** 公开判定牌与回手张数唯一对应时才补号，不从多个候选中任取牌号。 */
 function recoverJudgeCard(move: MoveJudgeInput, host: MoveJudgeHost): number[] {
-  const inZone = host.zoneCardIds(move.fromId, ZONE_SHOW).filter((cardId) => cardId > 0);
-  if (!inZone.length) return [];
-  const wanted = move.cardCount > 0 ? move.cardCount : inZone.length;
+  const inZone = [...new Set(host.zoneCardIds(move.fromId, ZONE_SHOW).filter((cardId) => cardId > 0))];
+  const wanted = move.cardCount;
+  if (wanted <= 0) return [];
   const color = colorBySeat.get(move.toId);
   const matchesColor = (cardId: number): boolean => (
     color !== COLOR_RED && color !== COLOR_BLACK
@@ -541,14 +540,18 @@ function recoverJudgeCard(move: MoveJudgeInput, host: MoveJudgeHost): number[] {
       : host.isRedCard(cardId) === (color === COLOR_RED)
   );
   const sameColor = inZone.filter(matchesColor);
-  if (sameColor.length >= wanted) return sameColor.slice(0, wanted);
+  if (sameColor.length === wanted && (color !== COLOR_RED && color !== COLOR_BLACK
+    || !inZone.some((cardId) => host.isRedCard(cardId) === null))) return sameColor;
   const recorded = [...new Set([
     ...(judgmentsBySeat.get(move.toId) ?? []),
     ...(shownJudgeBySeat.get(move.toId) ?? [])
-  ])].filter((cardId) => inZone.includes(cardId));
-  if (recorded.length >= wanted) return recorded.slice(0, wanted);
-  const ordered = [...new Set([...recorded, ...inZone])];
-  return ordered.slice(0, wanted);
+  ])];
+  // 连续判定时，展示区可能只剩最后一张；本轮已经公开的其它判定牌仍可确定。
+  // 按声明颜色筛完整批次，不能把四张回手缩成最后一张的可能牌。
+  const recordedMatches = recorded.filter(matchesColor);
+  if (recordedMatches.length === wanted && (color !== COLOR_RED && color !== COLOR_BLACK
+    || !recorded.some((cardId) => host.isRedCard(cardId) === null))) return recordedMatches;
+  return [];
 }
 
 /** 判定牌回到手上、协议又不给卡号时，用这块座位色补号。技能私有数据没颜色就只留个座位色。 */
@@ -741,4 +744,3 @@ function fillClueIds(move: MoveJudgeInput, cardIds: number[], host: MoveJudgeHos
     }
   }
 }
-

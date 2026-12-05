@@ -782,8 +782,7 @@ export function installNativeMingpaiPreviewController(
         if (!isCardInThisHand(cardId)) continue;
         if (!engineHandIds.includes(cardId)) cardIds.push(cardId);
       }
-      // 郭照：判定牌一律明牌，她拿到的牌牌面是确定的，手上不该再挂可能牌。
-      // 可能牌留在弹层和第二排，不能挤占确定牌的显示位置。
+      // 椒遇的公开判定牌由实际移牌登记；其它手牌仍按原来的确定性显示。
       let popupPossibleGroups = buildPopupPossibleGroups(
         seat,
         cardIds,
@@ -791,14 +790,6 @@ export function installNativeMingpaiPreviewController(
         equipmentIds,
         skillZoneCardIds
       );
-      if (seatUi && seatIsGuozhao(seatUi) && popupPossibleGroups.length) {
-        popupPossibleGroups.forEach((group) => {
-          group.candidateCardIds.forEach((cardId) => {
-            if (cardId > 0 && !cardIds.includes(cardId)) cardIds.push(cardId);
-          });
-        });
-        popupPossibleGroups = [];
-      }
       const keptCardIds = [...cardIds];
       // 技能区可合并的牌只参与牌条展示，可能牌筛选仍用合并前的真实手牌集合。
       for (const merged of zone4Partition.mergeKnownBySpell) {

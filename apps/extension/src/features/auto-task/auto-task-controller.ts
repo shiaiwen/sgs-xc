@@ -122,6 +122,7 @@ export function installAutoTaskController(
     const data = options.cardConfigSource?.getAutoTaskData() ?? null;
     return {
       skipTavern: configStore.get('autoTask.skipTavern'),
+      skipHiddenRewards: configStore.get('autoTask.skipHiddenRewards'),
       skipDiJiaQuan: configStore.get('autoTask.skipDiJiaQuan'),
       skipHuanLeDou: configStore.get('autoTask.skipHuanLeDou'),
       taskIds: data?.taskIds ?? null,
@@ -164,7 +165,8 @@ export function installAutoTaskController(
       skipDiJiaQuan: configStore.get('autoTask.skipDiJiaQuan'),
       skipHuanLeDou: configStore.get('autoTask.skipHuanLeDou'),
       skipFreeBless: configStore.get('autoTask.skipFreeBless'),
-      skipFreeTreasureFlip: configStore.get('autoTask.skipFreeTreasureFlip')
+      skipFreeTreasureFlip: configStore.get('autoTask.skipFreeTreasureFlip'),
+      skipHiddenRewards: configStore.get('autoTask.skipHiddenRewards')
     };
   }
 

@@ -7,8 +7,10 @@ import { ensureFeedbackTables } from './tables.js';
 const STATUS_LABELS = {
   received: '已收到',
   processing: '处理中',
+  waiting: '待补充',
   fixed: '已修复',
-  rejected: '不采纳'
+  closed: '已关闭',
+  rejected: '已关闭'
 };
 
 const TYPE_LABELS = {
@@ -50,7 +52,7 @@ function ticketFromRow(row, attachments) {
     platform: row.platform || '',
     contactType: row.contact_type || '',
     contact: row.contact || '',
-    status: row.status,
+    status: row.status === 'rejected' ? 'closed' : row.status,
     completedAt: Number.isFinite(row.completed_at) ? Number(row.completed_at) : null,
     retainAttachments: row.retain_attachments === true,
     publicNote: row.public_note || '',

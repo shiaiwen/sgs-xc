@@ -3,7 +3,7 @@ import {
   ANNIVERSARY_ASSIST_ACT_ID, ANNIVERSARY_ASSIST_DAILY_BIND_LIMIT,
   ANNIVERSARY_ASSIST_INVITE_CODE_PATTERN,
   ANNIVERSARY_ASSIST_WINDOW_END_MS, ANNIVERSARY_ASSIST_WINDOW_START_MS,
-  ANNIVERSARY_BIND_RESULTS_ALREADY_BOUND, ANNIVERSARY_BIND_RESULTS_SEND_OK,
+  ANNIVERSARY_BIND_RESULTS_SEND_OK,
   ANNIVERSARY_BIND_WAIT_MS, ANNIVERSARY_PROGRESS_WAIT_MS, ANNIVERSARY_CONFIG_BATCH_ID,
   ANNIVERSARY_TIME_SECOND_MS, ANNIVERSARY_TIMESTAMP_MILLISECOND_MIN
 } from '../../const/anniversary-assist.ts';
@@ -204,22 +204,17 @@ function bindUsedIncreased(usedBefore: number, usedAfter: number): boolean {
   return Number.isInteger(usedAfter) && usedAfter > usedBefore;
 }
 
-/** 已绑过或发送成功都应走列表核验，不能当拒单。 */
+/** 只有发送结果不确定或游戏计数确实增加时才保留任务等待列表核验。 */
 export function bindQualifiesForVerify(
   sent: boolean, result: number | null, usedBefore: number, usedAfter: number
 ): boolean {
   if (!sent) return false;
   if (result === null || (ANNIVERSARY_BIND_RESULTS_SEND_OK as readonly number[]).includes(result)) return true;
   if (bindUsedIncreased(usedBefore, usedAfter)) return true;
-  if (typeof result === 'number' && (ANNIVERSARY_BIND_RESULTS_ALREADY_BOUND as readonly number[]).includes(result)) {
-    return true;
-  }
-  // 今日帮绑次数已占用且游戏仍返回正数错误时，多为「已绑定过该码」；应按列表结单。
-  if (typeof result === 'number' && result > 0 && usedAfter >= 1) return true;
   return false;
 }
 
-/** 服务端只接受 null、-1、0，已绑过等情形统一落成 0 走核验。 */
+/** 服务端只接受 null、-1、0；游戏计数确实增加的非标准回包落成 0 走核验。 */
 export function normalizeBindAttemptResult(
   result: number | null, usedBefore: number, usedAfter: number
 ): number | null {

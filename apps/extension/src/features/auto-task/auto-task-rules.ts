@@ -25,6 +25,8 @@ export interface RewardFilterContext {
 
 export interface TaskRuleContext extends RewardFilterContext {
   skipTavern: boolean;
+  /** true 时只收集配置表任务与酒馆，不整表扫任务字典。 */
+  skipHiddenRewards: boolean;
   /** 配置中的有效任务 id；配置未加载时为 null。 */
   taskIds: ReadonlySet<number> | null;
   /** 当期武将福利任务 id；配置未加载时为 null。 */
@@ -151,13 +153,17 @@ export function rewardsBlocked(rewards: unknown, context: RewardFilterContext): 
 
 /**
  * ActivityManager 的 DDZTLL 领奖（协议 SendDDZTLLAwardReq，奖励为欢乐豆）。
- * 设置里不领欢乐豆时整段跳过，不依赖 tllLastCanRewardInfo 能否解析出豆。
+ * 设置里不领欢乐豆时整段跳过。界面用 DDZLastCanRewardId 判断可领，
+ * 红点状态与界面不同步时也应领取界面显示的奖励。
  */
 export function shouldClaimDdztllReward(
   options: { skipHuanLeDou: boolean; hasRewardRed: boolean; rewardInfo: unknown },
   context: RewardFilterContext
 ): boolean {
-  if (options.skipHuanLeDou || !options.hasRewardRed) return false;
+  const reward = asRecord(options.rewardInfo);
+  const visibleReward = Number(reward?.ItemID ?? reward?.itemId) > 0
+    && Number(reward?.ItemNum ?? reward?.itemNum) > 0;
+  if (options.skipHuanLeDou || (!options.hasRewardRed && !visibleReward)) return false;
   return !rewardsBlocked(options.rewardInfo, context);
 }
 
@@ -229,7 +235,16 @@ function lookupTask(access: TaskManagerAccess, id: unknown): unknown {
   return access.call('GetServerTaskDataByTaskID', id) || access.call('GetAllTaskDataByTaskID', id);
 }
 
-/** 收集候选任务：配置任务 id、TaskManager 中的任务表、未跳过时的酒馆任务，按 id 去重。 */
+/** 任务 id 是否在当日卡牌配置表里。 */
+function isConfigListedTaskId(id: unknown, context: TaskRuleContext): boolean {
+  const numericId = Number(id);
+  return Number.isFinite(numericId) && context.taskIds?.has(numericId) === true;
+}
+
+/**
+ * 收集候选任务：配置任务 id、未跳过时的酒馆任务；未跳过隐藏奖励时再整表扫任务字典。
+ * 按任务 id 去重。
+ */
 export function collectTasks(access: TaskManagerAccess, context: TaskRuleContext): unknown[] {
   const tasks = new Map<string, unknown>();
   const add = (task: unknown) => {
@@ -240,10 +255,12 @@ export function collectTasks(access: TaskManagerAccess, context: TaskRuleContext
   for (const id of context.taskIds ?? []) add(lookupTask(access, id));
   for (const id of context.newFuliTaskIds ?? []) add(lookupTask(access, id));
   for (const id of context.returnUnlockTaskIds ?? []) add(lookupTask(access, id));
+  if (!context.skipTavern) TAVERN_TASK_IDS.forEach((id) => add(lookupTask(access, id)));
+  if (context.skipHiddenRewards) return [...tasks.values()];
+
   const collectionKeys = ['allTasks', 'taskLocalConditionDict', 'typeTaskDict'] as const;
   const collections = collectionKeys.map((key) => flattenGameCollection(access.manager[key]));
   collections.forEach((list) => list.forEach(add));
-  if (!context.skipTavern) TAVERN_TASK_IDS.forEach((id) => add(lookupTask(access, id)));
   for (const list of collections) {
     for (const task of list) {
       const record = asRecord(task);
@@ -372,6 +389,8 @@ export function isForcedGeneralWelfareTask(task: unknown, context: TaskRuleConte
 }
 
 function bypassHiddenTaskRules(task: UnknownRecord, context: TaskRuleContext, id: unknown): boolean {
+  // 关闭隐藏奖励时，仅配置表内的任务仍可绕过「隐藏/旧任务」判断；文案类福利不再放宽。
+  if (context.skipHiddenRewards) return isConfigListedTaskId(id, context);
   return isForcedGeneralWelfareTask(task, context, id);
 }
 

@@ -72,6 +72,7 @@ export interface AutoTaskOptions {
   skipHuanLeDou: boolean;
   skipFreeBless: boolean;
   skipFreeTreasureFlip: boolean;
+  skipHiddenRewards: boolean;
 }
 
 export interface AutoTaskRunnerDeps {
@@ -283,6 +284,7 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
     const options = deps.options();
     return {
       skipTavern: options.skipTavern,
+      skipHiddenRewards: options.skipHiddenRewards,
       skipDiJiaQuan: options.skipDiJiaQuan,
       skipHuanLeDou: options.skipHuanLeDou,
       taskIds: deps.configData()?.taskIds ?? null,
@@ -1492,23 +1494,47 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
     await claimNewFuLiSetOut(fuli);
   }
 
+  async function claimDdztll(activity: UnknownRecord): Promise<void> {
+    if (!active() || deps.options().skipHuanLeDou || !has(activity, 'SendDDZTLLAwardReq')) return;
+    // 游戏界面的“奖励可领取”在 DDZ_TLL_JD_INFO_UPDATE 后刷新；先等同一份数据。
+    let infoSynced = false;
+    if (has(activity, 'SendDDZTLLInfoReq')) {
+      infoSynced = await waitForEvent(activity, eventConstant(activity, 'DDZ_TLL_JD_INFO_UPDATE'),
+        () => call(activity, 'SendDDZTLLInfoReq'), 3000);
+    }
+    if (!active()) return;
+    // 与游戏“奖励可领取”的显示条件保持一致；读取 getter 会刷新 tllLastCanRewardInfo。
+    const ddztllReward = activity.DDZLastCanRewardId ?? activity.tllLastCanRewardInfo;
+    const hasRewardRed = Boolean(activity.HasDDZTLLRewardRed);
+    const claimable = shouldClaimDdztllReward({
+      skipHuanLeDou: deps.options().skipHuanLeDou,
+      hasRewardRed,
+      rewardInfo: ddztllReward
+    }, ruleContext());
+    // 新键避免旧流程在数据未就绪时耗尽的每日 3 次请求额度挡住本次修复。
+    const sent = claimable && claims.throttled('activity:DDZTLL:all:v2',
+      () => call(activity, 'SendDDZTLLAwardReq', 0, false, true));
+    console.info('[自动领取][囤粮令]', {
+      infoSynced,
+      hasRewardRed,
+      itemId: asRecord(ddztllReward)?.ItemID,
+      itemNum: asRecord(ddztllReward)?.ItemNum,
+      claimable,
+      sent
+    });
+  }
+
   async function claimActivities(): Promise<void> {
     const activity = manager('ActivityManager');
     const taskManager = manager('TaskManager');
     if (!active() || !activity) return;
-    call(activity, 'SendDDZTLLInfoReq');
+    await claimDdztll(activity).catch((error) => console.warn('[自动领取] 囤粮令领取失败:', error));
+    if (!active()) return;
     call(activity, 'SendGetJDInfoReq');
     await claimNewJunDian(activity);
     if (!active()) return;
     claimInviteLogin(activity);
     claimLowBeanFree(manager('ActivityGameDataManager'));
-    if (shouldClaimDdztllReward({
-      skipHuanLeDou: deps.options().skipHuanLeDou,
-      hasRewardRed: Boolean(activity.HasDDZTLLRewardRed),
-      rewardInfo: activity.tllLastCanRewardInfo
-    }, ruleContext())) {
-      claims.throttled('activity:DDZTLL:0', () => call(activity, 'SendDDZTLLAwardReq', 0, false, true));
-    }
     if (
       activity.HasJDRewardRed
       && has(activity, 'ReqDrawAllJDRwd')
@@ -2380,6 +2406,9 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
         return;
       case 'autoTask.skipFreeTreasureFlip':
         runStep('翻翻乐', claimFreeTreasureFlip);
+        return;
+      case 'autoTask.skipHiddenRewards':
+        runStep('任务', claimTasks);
         return;
       default:
         return;

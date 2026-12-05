@@ -13,6 +13,7 @@ import type { GameEventBus } from '../../runtime/game-event-bus.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { showToast } from '../../ui/toast/show-toast.ts';
 import { isFavoriteInUse } from './favorite-in-use.ts';
+import { fetchBackgroundImage } from './background-image-source.ts';
 import type { WallpaperMenuExtension } from './official-background-controller.ts';
 import { createFavoritesTab } from './skin-background-favorites-tab.ts';
 import { onSkinBackgroundSynced } from './skin-background-document.ts';
@@ -59,6 +60,7 @@ import {
   hasLobbyPageBackgroundContainer
 } from './lobby-page-background.ts';
 import { getViewportPageBackground } from './viewport-page-background.ts';
+import { shouldKeepMatchBackground } from './background-scene-handoff.ts';
 import { PAPER_HOME_SCENE_NAMES, PAPER_LOBBY_SCENE_NAMES } from '../../const/paper-all-paper-scene.ts';
 import { isMatchSceneName, isPaperUiScene, mayMutateSkinBackground } from './skin-background-session.ts';
 import {
@@ -93,6 +95,8 @@ export interface SkinPaperController {
 }
 
 export interface SkinPaperOptions {
+  /** 微端只在游戏背景层绘制，不把壁纸铺到页面留白或外壳。 */
+  platform?: 'electron' | 'userscript';
   globalObject?: LayaRuntimeWindow;
   locator?: LayaObjectLocator;
   storage?: SkinStorage;
@@ -160,6 +164,7 @@ export function installSkinPaperController(
   let disposed = false;
   /** 游戏已发出切到牌局以外页面的通知、新页面还没换上。 */
   let leavingMatch = false;
+  let outgoingMatchScene: unknown = null;
 
   function revokeRuntimeBlobUrl(): void {
     if (!runtimeBlobUrl.startsWith('blob:')) return;
@@ -210,6 +215,8 @@ export function installSkinPaperController(
   async function resolvePlayableResource(resource: Partial<BackgroundResource>): Promise<Partial<BackgroundResource>> {
     const url = String(resource.url || '').trim();
     if (isUploadedBackgroundUrl(url)) return resolveUploadedResource(resource, url);
+    // 动态背景保存的是资源目录，动画还会相对读取骨骼和贴图，不能转成单个 blob。
+    if (Number(resource.type) !== BACKGROUND_RESOURCE_TYPE_IMAGE) return resource;
     if (!url.startsWith('http://') && !url.startsWith('https://')) return resource;
     const account = paperAccountId();
     if (runtimeBlobUrl && runtimeBlobSourceUrl === url && runtimeBlobAccount === account) {
@@ -220,7 +227,7 @@ export function installSkinPaperController(
       let loading = remoteLoads.get(key);
       if (!loading) {
         loading = (async () => {
-          const found = await fetchSkinImage(url).catch(() => null);
+          const found = await fetchBackgroundImage(url);
           const fetchUrl = found?.url || url;
           const response = found?.response ?? await fetch(fetchUrl);
           if (!response.ok || disposed || paperAccountId() !== account) return '';
@@ -262,10 +269,10 @@ export function installSkinPaperController(
 
   /**
    * 正在牌局页面里，旁观也算。首页、房间列表、开局前和局后的房间、山河图地图页都不算。
-   * 游戏发出离开牌局的通知后就不算了，新页面可能还要加载好几秒。
+   * 退出请求后旧画面仍可能显示几秒，等实际换场景再收起背景。
    */
   function inMatch(): boolean {
-    return !leavingMatch && Boolean(locator.gameScene());
+    return shouldKeepMatchBackground(Boolean(locator.gameScene()), leavingMatch, locator.scene(), outgoingMatchScene);
   }
 
   /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。结算窗在背景层之上，这里不收背景。 */
@@ -289,15 +296,12 @@ export function installSkinPaperController(
   }
 
   /**
-   * 全局背景关着时，游戏一发出切到牌局以外页面的通知就收起背景，不等新页面加载完。
-   * 只有切去别的牌局不算离开。
-   * 牌局页面要等好几秒才会被认定为没了，等到那时再收，背景会在房间或房间列表上多放好几秒。
+   * 只记下正在离开牌局。旧画面还在时不换底图，也不往页面底层另铺一张。
+   * 目标页会直接换成自己的底图；提前铺一张，就会先看到中间那张。
    */
   function onSceneSwitchRequest(sceneName: string): void {
     leavingMatch = !isMatchSceneName(locator, sceneName);
-    if (leavingMatch && !shouldShow()) hideBackground();
-    // 旁观退出时新场景尚未建好，先让页面底层也铺自己的图，接住过渡期间的透明画布。
-    else if (leavingMatch && shouldShow()) syncDomPageBackgrounds(true);
+    outgoingMatchScene = leavingMatch ? locator.scene() : null;
   }
 
   function reloadAccountBackground(): void {
@@ -329,7 +333,7 @@ export function installSkinPaperController(
   /** 静态原画优先取高清版并量出真实尺寸。 */
   async function measureStatic(url: string, width: number, height: number): Promise<BackgroundResource> {
     if (!url) return { url: '', type: BACKGROUND_RESOURCE_TYPE_IMAGE, width, height };
-    const found = await fetchSkinImage(url).catch(() => null);
+    const found = await fetchBackgroundImage(url);
     const finalUrl = found?.url || url;
     if (!found?.response.ok || typeof createImageBitmap !== 'function') return { url: finalUrl, type: BACKGROUND_RESOURCE_TYPE_IMAGE, width, height };
     try {
@@ -906,7 +910,10 @@ export function installSkinPaperController(
       scene: String(locator.scene()?.SceneName ?? ''),
       gameplayReady: isXiaochaoGameplayUiReady(locator, globalObject)
     });
-    watchWindowShow(locator, patcher, tasks, [...SKIN_DETAIL_WINDOW_NAMES], () => onSkinInfoWindow(), globalObject);
+    watchWindowShow(
+      locator, patcher, tasks, [...SKIN_DETAIL_WINDOW_NAMES], () => onSkinInfoWindow(), globalObject,
+      () => isPaperUiScene(locator, globalObject)
+    );
     tryInstallDetailButtons();
   }
 
@@ -916,16 +923,16 @@ export function installSkinPaperController(
     if (skinDetailHooksQueued) return;
     skinDetailHooksQueued = true;
     const tryStart = () => {
-      if (!isOn() || !isXiaochaoGameplayUiReady(locator, globalObject)) return;
+      if (!isOn() || !isPaperUiScene(locator, globalObject)) return;
       startSkinDetailHooks();
     };
     tryStart();
     if (!skinDetailHooksStarted) {
       watchSceneSwitch(
         locator, patcher, tasks, tryStart, globalObject, undefined,
-        () => isXiaochaoGameplayUiReady(locator, globalObject)
+        () => isPaperUiScene(locator, globalObject)
       );
-      retrySkinBackgroundEventHooks(locator, patcher, tasks, globalObject, () => isXiaochaoGameplayUiReady(locator, globalObject));
+      retrySkinBackgroundEventHooks(locator, patcher, tasks, globalObject, () => isPaperUiScene(locator, globalObject));
     }
   }
 
@@ -1225,6 +1232,12 @@ export function installSkinPaperController(
 
   /** 微端/浏览器：画布外留白与大厅页用 DOM 铺底，与 Laya 层配合。 */
   function syncDomPageBackgrounds(show: boolean): void {
+    // 微端的页面可能大于牌局框；html/body 铺底会把框外留白也换成壁纸。
+    // 游戏内背景继续由 renderer 绘制，进入微端时也清掉此前留下的 DOM 铺底。
+    if (options.platform === 'electron') {
+      clearDomPageBackgrounds();
+      return;
+    }
     // 首页的背景只铺在游戏区域内，游戏区域外保持官方样子，不用页面铺底。
     if (!show || PAPER_HOME_SCENE_NAMES.includes(String(locator.scene()?.SceneName ?? ''))) {
       clearDomPageBackgrounds();
@@ -1238,7 +1251,7 @@ export function installSkinPaperController(
       return;
     }
     const payload = { url, type: Number(res?.type) || 0 };
-    const inTable = !leavingMatch && Boolean(locator.gameScene());
+    const inTable = inMatch();
     const allPaper = configStore.get('skin.allPaper') === true;
     const hallAllPaper = allPaper && !inTable;
     // 全局背景在牌局里就预先铺好页面底层，退出时无需等 DOM 图片重新加载。
@@ -1421,6 +1434,7 @@ export function installSkinPaperController(
 
   function onBackgroundSceneReady(): void {
     leavingMatch = false;
+    outgoingMatchScene = null;
     if (paperAccountId() && paperAccountId() !== legacyUploadCheckedAccount) {
       void migrateLegacyUpload().then(() => onBackgroundSceneReady());
       return;
@@ -1449,6 +1463,20 @@ export function installSkinPaperController(
 
   let backgroundHooksStarted = false;
 
+  /** 游戏刚完成场景替换时立即接上已加载的背景，避免等异步资源同步才恢复。 */
+  function handoffBackgroundImmediately(): void {
+    leavingMatch = false;
+    outgoingMatchScene = null;
+    const show = shouldShow();
+    if (!show) {
+      hideBackground();
+      return;
+    }
+    syncDomPageBackgrounds(true);
+    void renderer.syncSceneVisibility(true, configStore.get('skin.allPaper') === true);
+    skinTrace('wallpaper-scene-handoff', { scene: String(locator.scene()?.SceneName ?? ''), show });
+  }
+
   function startBackgroundLifecycleHooks(): void {
     if (backgroundHooksStarted) return;
     backgroundHooksStarted = true;
@@ -1457,7 +1485,7 @@ export function installSkinPaperController(
     warmMatchBackgroundFile();
     watchSceneSwitch(
       locator, patcher, tasks, onBackgroundSceneReady, globalObject, undefined,
-      () => isPaperUiScene(locator, globalObject)
+      () => isPaperUiScene(locator, globalObject), handoffBackgroundImmediately
     );
     retrySkinBackgroundEventHooks(
       locator, patcher, tasks, globalObject, () => isPaperUiScene(locator, globalObject)

@@ -420,6 +420,8 @@ const remoteUserscriptUrl = 'https://xc.95chong.cn/downloads/sgs-xc.user.js';
 
 export default defineConfig({
   define: {
+    __XIAOCHAO_DEV_RELOAD_URL__: JSON.stringify(isDevUserscriptBundle && usesLocalLoader
+      ? `https://127.0.0.1:${devPort}/xiaochao.user.js` : ''),
     __XIAOCHAO_VERSION__: JSON.stringify(xiaochaoVersion),
     __XIAOCHAO_ACCOUNT_CONFIG_URL__: JSON.stringify(
       isDevUserscriptBundle ? ACCOUNT_CONFIG_LOCAL_URL : ACCOUNT_CONFIG_REMOTE_URL
@@ -439,6 +441,7 @@ export default defineConfig({
     hmr: false
   },
   preview: {
+    cors: isDevUserscriptBundle && usesLocalLoader,
     host: '127.0.0.1',
     port: devPort,
     strictPort: true,

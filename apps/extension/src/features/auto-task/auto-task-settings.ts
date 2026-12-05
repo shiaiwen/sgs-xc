@@ -45,6 +45,11 @@ export const AUTO_TASK_SKIP_SETTINGS: readonly AutoTaskSkipSetting[] = [
     key: 'autoTask.skipFreeTreasureFlip',
     label: '翻翻乐',
     tooltip: '奇珍翻翻乐当天能免费翻的时候自动翻一张，不消耗道具'
+  },
+  {
+    key: 'autoTask.skipHiddenRewards',
+    label: '隐藏奖励',
+    tooltip: '小抄老用户可忽略此项。开启后会自动领取隐藏任务奖励，含招募令、三国秀等道具。超级兵号不建议开启。'
   }
 ];
 

@@ -126,11 +126,7 @@ export function installOfficialBackgroundController(
   const guardedLayers = new WeakSet<UnknownRecord>();
   const guardedBgImages = new WeakSet<UnknownRecord>();
   const bgLoadListenerOwner = {};
-  /** 首页、房间列表各自的底图，按页面名记。 */
-  const lobbyImages = new Map<string, string>();
-  /** 进牌局前背景层上的图，要去的页面没记过底图时用它。 */
-  let imageBeforeMatch: unknown;
-  /** 背景层上是牌局放的图或动画，离开牌局时要撤掉。 */
+  /** 背景层上是牌局放的图或动画。离开后由目标页自己换图，这里不再提前换。 */
   let layerShowsMatchWallpaper = false;
   /** 游戏已发出切到首页或大厅的通知、新页面还没换上。 */
   let leavingToLobby = false;
@@ -302,8 +298,9 @@ export function installOfficialBackgroundController(
         const skinCall = isSkinLayerCall(name, args, imageMethod);
         const ownUrl = presentedWallpaperUrl();
         const requestedUrl = args[0];
-        // 静态底图改成自己的地址。游戏就算把这张图显示出来，也不是默认图。
-        if (ownUrl && name === imageMethod && !skinCall) args[0] = ownUrl;
+        // 全局背景开着时，游戏这次要铺的静态图改成自己的地址，避免先露出默认图。
+        // 没开全局背景时必须留下游戏要去的那张，否则会先铺自己的图再被目标页换掉。
+        if (keepsCustomBackground() && ownUrl && name === imageMethod && !skinCall) args[0] = ownUrl;
         skinTrace('wallpaper-layer-call', {
           name,
           requestedUrl,
@@ -324,7 +321,6 @@ export function installOfficialBackgroundController(
           if (keepsCustomBackground() && (nativeWallpaperCovered() || presentedWallpaperUrl())) coverNativeWallpaper();
           return shown;
         }
-        if (!layerShowsMatchWallpaper) imageBeforeMatch = asRecord(this.bg)?.skin;
         layerShowsMatchWallpaper = true;
         const shown = original.apply(this, args);
         if (name === imageMethod) guardBackgroundLoadComplete(this);
@@ -334,41 +330,20 @@ export function installOfficialBackgroundController(
     }
   }
 
-  /** 首页、房间列表建好后记下它们自己的底图。 */
-  function rememberLobbyImage(sceneName: string): void {
-    if (!PAPER_LOBBY_SCENE_NAMES.includes(sceneName) || layerShowsMatchWallpaper) return;
-    const skin = asRecord(locator.layer('BackgroundLayer')?.bg)?.skin;
-    if (typeof skin === 'string' && skin) lobbyImages.set(sceneName, skin);
-  }
-
-  /**
-   * 离开牌局时马上撤掉牌局放的皮肤图、动态皮肤和主题动画，换上要去的那一页的底图。
-   * 游戏要等新页面加载完才换底图，这之前动态背景一直在放。
-   */
-  /** 全局背景开着时，离开牌局不要先换上大厅默认图，否则会闪一下。 */
+  /** 全局背景开着时，离开牌局仍盖着自己的图，不把游戏底图先换成另一张。 */
   function keepsCustomBackground(): boolean {
     return configStore.get('skin.skinPaper') === true && configStore.get('skin.allPaper') === true;
   }
 
-  function dropMatchWallpaper(targetScene: string): void {
+  /**
+   * 只标记已经离开牌局。
+   * 目标页构造时会自己铺最终底图，新图加载完才会停掉牌局里的动态背景。
+   * 这里若先换成进牌局前记住的图，画面会先到那张，再到目标页的图。
+   */
+  function dropMatchWallpaper(): void {
     guardBackgroundLayer();
-    const layer = locator.layer('BackgroundLayer');
-    if (!layer || !layerShowsMatchWallpaper || !outsideMatch()) return;
+    if (!layerShowsMatchWallpaper || !outsideMatch()) return;
     layerShowsMatchWallpaper = false;
-    callMethod(layer, 'RemovebgEffect');
-    if (keepsCustomBackground()) {
-      if (nativeWallpaperCovered() || presentedWallpaperUrl()) coverNativeWallpaper();
-      return;
-    }
-    const image = lobbyImages.get(targetScene) ?? imageBeforeMatch;
-    const imageMethod = backgroundLayerImageMethod(layer);
-    if (image && imageMethod) callMethod(layer, imageMethod, image);
-  }
-
-  function settleWallpaper(): void {
-    const sceneName = String(locator.scene()?.SceneName ?? '');
-    rememberLobbyImage(sceneName);
-    dropMatchWallpaper(sceneName);
   }
 
   /** 游戏内部写背景时屏蔽其上报。 */
@@ -1190,11 +1165,11 @@ export function installOfficialBackgroundController(
   tasks.later(() => scheduleSync(), 0);
   watchSceneSwitchRequest(locator, patcher, tasks, (sceneName) => {
     leavingToLobby = PAPER_LOBBY_SCENE_NAMES.includes(sceneName);
-    if (leavingToLobby) dropMatchWallpaper(sceneName);
+    if (leavingToLobby) dropMatchWallpaper();
   }, globalObject);
   watchSceneSwitch(locator, patcher, tasks, () => {
     leavingToLobby = false;
-    settleWallpaper();
+    dropMatchWallpaper();
     if (shouldAttachXiaochaoTab()) scheduleWallPaperMenuPrewarm();
     if (isBackgroundUiScene(locator, globalObject) && shouldEnableWallpaperMenuHooks()) {
       installGlobalGuards();

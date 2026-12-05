@@ -23,7 +23,6 @@ import { applyCardReveals } from './reveal-sink.ts';
 import {
   correctMoveCard,
   getSpell3483PileCount,
-  hasShownJudgeCard,
   isInPlaceCardShow,
   judgeOptTarget,
   judgeSpellOpt,
@@ -32,7 +31,6 @@ import {
   noteSpellShownCards,
   recordJudgeColorGain,
   resetSpellMoveState,
-  takeJudgeCardId,
   takeHiddenZoneCards,
   takeQiDiscardCards
 } from './spell-move-judge.ts';
@@ -43,6 +41,7 @@ import {
   clearTempZoneGrids
 } from './graph/temporary-zone-grid.ts';
 import { locateGameScene } from '../seat-display/game-scene-locator.ts';
+import { readJiaoyuSeatColor } from './jiaoyu-color.ts';
 import { resolveSkillIds } from '../skill-assist/skill-visibility.ts';
 import { isMingpaiTraceEnabled, traceMingpai } from '../../runtime/mingpai-trace.ts';
 import { buildIncomingHandSourceLabel, isBachaoSpell, readIncomingCardOwner } from './rules/hand-source-label.ts';
@@ -51,7 +50,7 @@ import {
   registerMingpaiPostGameCleanup,
   scheduleMingpaiPostGameCleanup
 } from './game-end-cleanup.ts';
-import { DRAW_PILE_OWNER, handReveal } from './rules/reveal-types.ts';
+import { DRAW_PILE_OWNER } from './rules/reveal-types.ts';
 
 type MoveCardEvent = Extract<GameEvent, { type: 'cards-moved' }>;
 const BACHAO_GIVE_PROMPT = 28;
@@ -264,32 +263,19 @@ export function installMingpaiController(
       return;
     }
     if (event.type === 'seat-state-changed' && event.stateId === 0xdf3) {
-      noteSeatCardColor(event.seatId, Math.trunc(event.value / 100));
+      noteSeatCardColor(event.seatId, Math.trunc(event.value / 100), true);
     }
     if (event.type === 'seat-state-changed' && event.stateId === QI_STATE_ID) {
       updateQiSeatState(event.seatId, event.value);
       return;
     }
     if (event.type === 'spell-data-updated'
-      && isJudgeColorSpell(event, hasShownJudgeCard)) {
-      // 椒遇：技能私有数据第一位是这个座位的判定颜色（1 红 / 2 黑），
-      // 后面的牌号就是这一手拿到的那张判定牌。协议不给卡号时，
-      // 用刚刚在判定展示区露面的那张牌补上——拿到手就是确定牌，不能再留成可能牌。
+      && (event.dataId === JUDGE_RECOVERY_SPELL_ID || isJiaoyuSpell(event.dataId))) {
+      // 颜色声明不是获得牌；等公开判定牌实际回手后再登记明牌和椒遇标签。
       const signature = `${event.seatId}:${event.datas.join(',')}`;
       if (signature !== lastJiaoyuDatas) {
         lastJiaoyuDatas = signature;
-        const gainedCardId = recordJudgeColorGain(event.seatId, event.datas) ?? takeJudgeCardId();
-        if (gainedCardId !== null) {
-          // 只并入这一张，不能当成整手公开，否则会抹掉这个座位其它已记下的明牌。
-          applyCardReveals(
-            handReveal(event.seatId, [gainedCardId], true),
-            engine,
-            seatStateStore,
-            'jiaoyu-gain'
-          );
-          traceMingpai('jiaoyu-gain', { seatId: event.seatId, cardId: gainedCardId });
-          markJiaoyuCard(gainedCardId);
-        }
+        recordJudgeColorGain(event.seatId, event.datas);
       }
       return;
     }
@@ -596,6 +582,12 @@ export function installMingpaiController(
   };
 
   function handleCardsMoved(labelEvent: MoveCardEvent): void {
+    // 重连或中途启用时可能错过颜色事件，移牌前补读游戏正在显示的公开状态。
+    if (labelEvent.toZone === HAND_ZONE
+      && (labelEvent.spellId === JUDGE_RECOVERY_SPELL_ID || isJiaoyuSpell(labelEvent.spellId))) {
+      const color = readJiaoyuSeatColor(locateGameScene(window), labelEvent.toId);
+      if (color !== null) noteSeatCardColor(labelEvent.toId, color);
+    }
     const rawEvent = normalizeSnatchEquipSource(labelEvent);
     if (rawEvent.fromZone === HAND_ZONE && rawEvent.toZone === HAND_ZONE && isMingpaiTraceEnabled()) {
       const handMoveTrace = {
@@ -852,21 +844,6 @@ const JIAOYU_SKILL = { id: 'jiaoyu', title: '椒遇', skillIds: [] as number[], 
 function isJiaoyuSpell(spellId: number): boolean {
   if (!Number.isInteger(spellId) || spellId <= 0) return false;
   return resolveSkillIds(JIAOYU_SKILL, locateGameScene(window)).includes(spellId);
-}
-
-/**
- * 判定牌按颜色定归属的技能私有数据。椒遇的技能号在技能表里查不到时，
- * 只有判定展示区里确实有这个座位刚亮出来的判定牌才按同一条路径处理，
- * 免得别的技能把第一个数写成 1 / 2 就误当成判定牌。
- */
-function isJudgeColorSpell(
-  event: { dataId: number; seatId: number; datas: readonly number[] },
-  hasShownJudgeCard: (seatId: number) => boolean
-): boolean {
-  if (isJiaoyuSpell(event.dataId)) return true;
-  const color = Math.trunc(Number(event.datas[0]));
-  if (color !== 1 && color !== 2) return false;
-  return hasShownJudgeCard(event.seatId);
 }
 
 /** 谋周瑜醉锋：看别人的手牌，参数与固定名单里的看手牌技能同形。 */

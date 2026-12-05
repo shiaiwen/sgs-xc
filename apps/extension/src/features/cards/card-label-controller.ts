@@ -393,7 +393,7 @@ function jiewuLabel(skillValue: unknown, title: unknown): string | null {
 
 function methodOwner(target: RuntimeObject, key: string): RuntimeObject | null {
   let owner: RuntimeObject | null = target;
-  while (owner && !Object.hasOwn(owner, key)) owner = Object.getPrototypeOf(owner);
+  while (owner && !Object.prototype.hasOwnProperty.call(owner, key)) owner = Object.getPrototypeOf(owner);
   return owner;
 }
 

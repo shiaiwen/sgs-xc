@@ -18,7 +18,7 @@ export type FeedbackTicket = {
   body: string;
   clientVersion: string;
   platform: string;
-  status: "received" | "processing" | "fixed" | "rejected";
+  status: "received" | "processing" | "waiting" | "fixed" | "closed";
   statusLabel: string;
   publicNote: string;
   fixedVersion: string;

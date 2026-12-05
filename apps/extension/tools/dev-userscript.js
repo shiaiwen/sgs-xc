@@ -42,12 +42,12 @@ const loaderUrl = `http://127.0.0.1:${INSTALL_HTTP_PORT}${USERSCRIPT_DEV_LOADER_
 const guideUrl = `https://127.0.0.1:${DEV_PORT}/userscript-simple`;
 
 console.log('\n【油猴开发 · 本地加载】');
-console.log('改代码保存后终端出现 built，手动刷新游戏页即可加载最新代码。');
+console.log('新版脚本首次加载后，保存代码会在回到大厅时自动生效，不用刷新游戏或重新登录。');
 console.log('第一次用时做一遍：');
-console.log('  1. 浏览器打开 chrome://extensions，点开油猴的「详细信息」，打开「允许访问文件网址」');
+console.log('  1. 加载器 v2 使用油猴接口读取本地构建，无需允许文件网址');
 console.log('  2. 油猴里删掉或关掉其它小抄脚本，包括线上的「三国杀小抄」和旧的「dev:三国杀小抄」');
 console.log(`  3. 打开 ${loaderUrl} ，在油猴页面点安装，装上「${USERSCRIPT_DEV_LOADER_NAME}」`);
-console.log(`  4. 打开 ${guideUrl} ，信任证书\n`);
+console.log('  4. 升级加载器后首次刷新一次游戏；后续大厅自动更新，油猴菜单可查看更新状态\n');
 
 const accountServerPlan = await planLocalAccountServer(root);
 const accountServer = accountServerPlan

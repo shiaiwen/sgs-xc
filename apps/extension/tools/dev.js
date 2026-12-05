@@ -140,7 +140,7 @@ if (!resolved) {
 }
 
 console.log(`[dev] Electron(${resolved.kind}): ${resolved.path}`);
-console.log('[dev] 保存 TS/Vue 后自动构建。构建完成后，手动刷新游戏页即可加载新版小抄。');
+console.log('[dev] 保存 TS/Vue 后自动构建，未打牌时自动热更新小抄，无需刷新游戏或重新登录。主进程/preload 改动需重启。');
 
 /**
  * @param {string} command

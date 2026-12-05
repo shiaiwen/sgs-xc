@@ -1,4 +1,4 @@
-export type FeedbackAdminStatus = "received" | "processing" | "fixed" | "rejected";
+export type FeedbackAdminStatus = "received" | "processing" | "waiting" | "fixed" | "closed";
 
 export type AdminAttachment = {
   id: string;
@@ -131,8 +131,9 @@ export async function patchAdminTicket(
 export const STATUS_OPTIONS: Array<{ value: FeedbackAdminStatus; label: string }> = [
   { value: "received", label: "已收到" },
   { value: "processing", label: "处理中" },
+  { value: "waiting", label: "待补充" },
   { value: "fixed", label: "已修复" },
-  { value: "rejected", label: "不采纳" },
+  { value: "closed", label: "已关闭" },
 ];
 
 export function formatTime(value: number): string {

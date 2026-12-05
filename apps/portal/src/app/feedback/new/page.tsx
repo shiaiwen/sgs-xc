@@ -14,7 +14,7 @@ export default function FeedbackNewPage() {
       <header className="page-shell__header">
         <h1 className="page-shell__title">反馈与建议</h1>
         <p className="page-shell__lead">
-          每一条反馈都在帮小抄变好。提交后会得到专属进度页，收藏链接随时可看处理进展；需要补充细节或着急说明，用本页下方 QQ 找我就好。
+          建议留下常用邮箱并开启邮件通知，提交确认、问题答复和处理进展会直接发到邮箱。提交后也会获得专属进度链接，可随时查看最新状态。
         </p>
       </header>
       <FeedbackForm />

@@ -9,9 +9,10 @@
  * 用法：electron 指向本文件。用户数据目录设好之后，再动态加载 main.js。
  */
 
-import { app } from 'electron';
+import { app, webContents } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createElectronDevHotReload } from './tools/electron-dev-hot-reload.js';
 const root = import.meta.dirname;
 // 尽早关掉 Chromium 文件日志，避免在仓库里生成 debug.log
 app.commandLine.appendSwitch('disable-logging');
@@ -128,4 +129,24 @@ app.on('browser-window-created', (_, win) => {
   });
 });
 log('runtime', {electron:process.versions.electron,appPath:app.getAppPath(),data});
+// 只在开发启动器启用，正式微端不会监听或执行本地开发产物。
+const developmentScript = path.join(root, 'dist', 'electron', 'xiaochao.js');
+let developmentStamp = '';
+let developmentSource = '';
+const hotReload = createElectronDevHotReload({
+  readSource() {
+    const stat = fs.statSync(developmentScript);
+    const stamp = `${stat.mtimeMs}:${stat.size}`;
+    if (stamp !== developmentStamp) {
+      developmentSource = fs.readFileSync(developmentScript, 'utf8');
+      developmentStamp = stamp;
+    }
+    return developmentSource;
+  },
+  getContents: () => webContents.getAllWebContents(),
+  report(message) { console.log(`[dev] ${message}`); log('dev-hot-update', message); }
+});
+const hotReloadTimer = setInterval(() => { void hotReload.check(); }, 1000);
+app.once('will-quit', () => { clearInterval(hotReloadTimer); hotReload.dispose(); });
+void hotReload.check();
 await import('./main.js');

@@ -73,6 +73,8 @@ export interface XiaochaoConfig {
   'autoTask.skipHuanLeDou': boolean;
   'autoTask.skipFreeBless': boolean;
   'autoTask.skipFreeTreasureFlip': boolean;
+  /** true 时不扫客户端任务表、不按文案领无入口隐藏任务，只认配置表任务号。 */
+  'autoTask.skipHiddenRewards': boolean;
   'shanhetu.mapEnabled': boolean;
   'shanhetu.hideStory': boolean;
   'shanhetu.autoCancelWuxie': boolean;
@@ -261,6 +263,7 @@ export const CONFIG_SCHEMA: {
   'autoTask.skipHuanLeDou': booleanDefinition(true, 'AUTO_TASK_SKIP_HUAN_LE_DOU'),
   'autoTask.skipFreeBless': booleanDefinition(true),
   'autoTask.skipFreeTreasureFlip': booleanDefinition(true),
+  'autoTask.skipHiddenRewards': booleanDefinition(true),
   // —— 山河图（旧键名 rogue.*，存储层会改名迁移）——
   'shanhetu.mapEnabled': booleanDefinition(true, 'ROGUE_CITY_SWITCH'),
   'shanhetu.hideStory': booleanDefinition(false, 'ROGUE_STORY_SWITCH'),

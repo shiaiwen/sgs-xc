@@ -183,7 +183,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     if (!ownSpriteAttached()) return;
     if (!displayAllowed || !ownPictureReady()) {
       // 这张图已经铺过，结算时贴图抖动不能把官方底图放回来。
-      if (sprite?.visible === true || wallpaperPresented) {
+      if (wallpaperPresented) {
         if (sprite && wallpaperPresented) sprite.visible = true;
         suppressNativeGameBackground();
         startNativeWallpaperHold();
@@ -259,23 +259,29 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     const snap = globalLayerSnapshot;
     globalLayerSnapshot = null;
     if (!snap?.image || snap.image.destroyed === true) return;
-    // 换图时用的是 loadImage，只改了贴图没改 skin；skin 值没变时游戏不会重新加载，得先清空再写回。
-    if (snap.skin) {
-      snap.image.skin = null;
-      snap.image.skin = snap.skin;
-    } else {
-      snap.image.texture = snap.texture;
+    // 离开牌局时目标页已经写上自己的地址。这时再写回进牌局前的图，会在两张正图中间多闪一张。
+    const gameReplacedSkin = snap.image.skin != null && snap.image.skin !== '' && snap.image.skin !== snap.skin;
+    if (!gameReplacedSkin) {
+      // 换图时用的是 loadImage，只改了贴图没改 skin；skin 值没变时游戏不会重新加载，得先清空再写回。
+      if (snap.skin) {
+        snap.image.skin = null;
+        snap.image.skin = snap.skin;
+      } else {
+        snap.image.texture = snap.texture;
+      }
+      snap.image.visible = snap.visible;
+      snap.image.x = snap.x;
+      snap.image.y = snap.y;
+      snap.image.scaleX = snap.scaleX;
+      snap.image.scaleY = snap.scaleY;
+      const width = Number(snap.width);
+      const height = Number(snap.height);
+      if (width > 0 && height > 0) callMethod(snap.image, 'size', width, height);
+    } else if (snap.image.visible === false) {
+      snap.image.visible = true;
     }
-    snap.image.visible = snap.visible;
-    snap.image.x = snap.x;
-    snap.image.y = snap.y;
-    snap.image.scaleX = snap.scaleX;
-    snap.image.scaleY = snap.scaleY;
-    const width = Number(snap.width);
-    const height = Number(snap.height);
-    if (width > 0 && height > 0) callMethod(snap.image, 'size', width, height);
     const bgSprite = asRecord(snap.layer.bgSprite);
-    if (bgSprite && snap.bgSpriteVisible !== undefined) bgSprite.visible = snap.bgSpriteVisible;
+    if (bgSprite && snap.bgSpriteVisible !== undefined) bgSprite.visible = gameReplacedSkin ? true : snap.bgSpriteVisible;
   }
 
   function rememberGlobalLayerSnapshot(
@@ -394,6 +400,10 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   }
 
   function placeFlatAtSpriteCenter(flat: UnknownRecord, sourceWidth: number, sourceHeight: number): void {
+    // 缩放统一由父精灵处理，不能叠加平面图自己的舞台适配比例。
+    callMethod(flat, 'scale', 1, 1);
+    flat.scaleX = 1;
+    flat.scaleY = 1;
     callMethod(flat, 'size', sourceWidth, sourceHeight);
     const offsetX = -sourceWidth / 2;
     const offsetY = -sourceHeight / 2;
@@ -468,7 +478,8 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
    * 这里改用 Laya 自带的 Image，它是正常的显示节点，也有 skin、texture 和 loadImage。
    */
   function createLayaImage(): UnknownRecord | null {
-    const ImageClass = laya()?.Image as (new () => UnknownRecord) | undefined;
+    // 直接承载 Texture；UI Image 另有 skin/AutoBitmap 的尺寸与绘制状态。
+    const ImageClass = (laya()?.Sprite ?? laya()?.Image) as (new () => UnknownRecord) | undefined;
     if (typeof ImageClass !== 'function') return null;
     try {
       return new ImageClass();
@@ -481,7 +492,8 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     if (!sprite) return null;
     const existing = asRecord(sprite.bg);
     if (existing) return existing;
-    const flat = locator.createInstance('SgsFlatImage')
+    // 原生 SgsFlatImage 会自行适配舞台；自建背景由父精灵统一缩放。
+    const flat = createLayaImage() ?? locator.createInstance('SgsFlatImage')
       ?? (() => {
         const classUtils = asRecord(laya()?.ClassUtils);
         const ctor = classUtils?.getClass?.('SgsFlatImage') as (new () => UnknownRecord) | undefined;
@@ -1195,6 +1207,10 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   }
 
   function clearContent(): void {
+    // 换资源后旧图已被清空；新图未加载完成时不能沿用“已经显示”的状态藏掉官方底图。
+    wallpaperPresented = false;
+    if (sprite) sprite.visible = false;
+    restoreNativeGameBackground();
     stopVideoPlayback();
     clearAction();
     idleEffects = {};
@@ -1210,7 +1226,9 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       callMethod(child, 'destroy');
     }
     if (flat) {
+      flat.__xcStaticLoadToken = Number(flat.__xcStaticLoadToken || 0) + 1;
       flat.skin = null;
+      flat.texture = null;
       flat.visible = true;
     }
     spriteUrl = '';
@@ -1263,20 +1281,42 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     setFlatBackgroundVisible(true);
     const measured = resolveBackgroundSourceSize(0, 0, Number(width), Number(height));
     if (measured.width > 0 && measured.height > 0) spriteSize = measured;
+    const loader = asRecord(laya()?.loader);
+    const Handler = asRecord(laya()?.Handler);
+    if (typeof loader?.load !== 'function' || typeof Handler?.create !== 'function') return false;
+    const token = Number(flat.__xcStaticLoadToken || 0) + 1;
+    flat.__xcStaticLoadToken = token;
+    let finished = false;
+    const current = () => flat.__xcStaticLoadToken === token && asRecord(sprite?.bg) === flat && flat.destroyed !== true;
+    const complete = callMethod(Handler, 'create', flat, (loaded: unknown) => {
+      if (finished || !current()) return;
+      const texture = asRecord(loaded);
+      if (!(Number(texture?.width) > 0 && Number(texture?.height) > 0)) return;
+      finished = true;
+      flat.texture = texture;
+      relayoutFromFlatTexture.call(flat);
+    });
     try {
-      if (typeof flat.loadImage === 'function') callMethod(flat, 'loadImage', url);
-      else flat.skin = url;
+      // 不再走 Image/SgsFlatImage/Sprite 各版本不同的 loadImage 签名。
+      // blob 地址没有扩展名，必须明确指定 IMAGE，回调后直接绑定完整 Texture。
+      const pending = callMethod(loader, 'load', url, complete, null, asRecord(laya()?.Loader)?.IMAGE ?? 'image');
+      if (typeof asRecord(pending)?.then === 'function') {
+        void Promise.resolve(pending).then((texture: unknown) => callMethod(complete, 'runWith', texture)).catch((error: unknown) => {
+          if (current() && !finished) console.warn('[小抄背景] 静态贴图加载失败:', error);
+        });
+      }
     } catch (error) {
-      console.warn('[皮肤做背景] 静态底图 loadImage 失败:', error);
-      flat.skin = url;
+      console.warn('[小抄背景] 静态贴图加载失败:', error);
+      return false;
     }
-    armStaticLayout(flat);
-    armTextureReadyLayout(flat);
-    relayoutFromFlatTexture.call(flat);
-    if (!(Number(flat.texture ? asRecord(flat.texture)?.width : 0) > 0) && measured.width > 0 && measured.height > 0) {
-      placeFlatAtSpriteCenter(flat, measured.width, measured.height);
-      layout();
-    }
+    tasks.later(() => {
+      if (!current() || finished) return;
+      flat.__xcStaticLoadToken = token + 1;
+      restoreNativeGameBackground();
+      console.warn('[小抄背景] 静态贴图未就绪，已保留官方背景');
+    }, BACKGROUND_MEDIA_PROBE_TIMEOUT_MS);
+    placeFlatAtSpriteCenter(flat, measured.width, measured.height);
+    layout();
     return true;
   }
 
@@ -1534,7 +1574,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       return false;
     }
     if (!ownPictureReady()) {
-      if (sprite?.visible === true || wallpaperPresented) {
+      if (wallpaperPresented) {
         if (sprite && wallpaperPresented) sprite.visible = true;
         suppressNativeGameBackground();
         startNativeWallpaperHold();

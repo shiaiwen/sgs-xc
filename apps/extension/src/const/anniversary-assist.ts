@@ -17,9 +17,6 @@ export const ANNIVERSARY_ASSIST_INVITE_CODE_PATTERN = /^[A-Za-z0-9]{8}$/;
 /** 游戏 RequestBind 回包中表示本次发送可登记核验的结果。 */
 export const ANNIVERSARY_BIND_RESULTS_SEND_OK = [-1, 0] as const;
 
-/** 游戏弹「已绑定过该码」等仍应对单日互绑结单的结果码，按实机观测补充。 */
-export const ANNIVERSARY_BIND_RESULTS_ALREADY_BOUND = [1, 2, 3] as const;
-
 export const ANNIVERSARY_BIND_WAIT_MS = 16_000;
 export const ANNIVERSARY_BIND_POLL_MS = 200;
 export const ANNIVERSARY_LIST_VERIFY_DIRECTIONS = [2, 1] as const;

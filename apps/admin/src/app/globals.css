@@ -637,7 +637,12 @@ textarea {
   color: #047857;
 }
 
-.status-badge--rejected {
+.status-badge--waiting {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.status-badge--closed {
   background: #fee2e2;
   color: #b91c1c;
 }

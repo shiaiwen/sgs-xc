@@ -10,7 +10,7 @@ type InstanceMethod = (this: unknown, ...args: unknown[]) => unknown;
 const hookedMethods = new WeakMap<object, Map<string, () => void>>();
 
 export function ensureInstanceMethodFromPrototype(target: UnknownRecord, methodName: string): boolean {
-  if (Object.hasOwn(target, methodName) && typeof target[methodName] === 'function') return true;
+  if (Object.prototype.hasOwnProperty.call(target, methodName) && typeof target[methodName] === 'function') return true;
   const proto = Object.getPrototypeOf(target) as UnknownRecord | null;
   const inherited = proto?.[methodName];
   if (typeof inherited !== 'function') return false;

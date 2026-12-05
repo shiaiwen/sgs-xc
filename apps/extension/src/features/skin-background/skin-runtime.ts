@@ -320,6 +320,7 @@ type SceneSwitchRequestListener = (sceneName: string) => void;
 type SceneSwitchCompleteListener = {
   onSwitch: () => void;
   onBeforeSwitch?: () => void;
+  onAfterSwitch?: () => void;
   sceneReady: () => boolean;
 };
 
@@ -442,6 +443,14 @@ function tryInstallSceneSwitchCompleteHook(patcher: MethodPatcher, globalObject:
       console.warn('[皮肤与背景] 场景切换前处理失败:', error);
     }
     const result = original.apply(this, args);
+    // 背景交接必须赶在本帧绘制之前，延到 setTimeout(0) 会露出官方底图一帧。
+    for (const entry of listeners()) {
+      try {
+        if (entry.sceneReady()) runMeasured(tasks.label, () => entry.onAfterSwitch?.());
+      } catch (error) {
+        console.warn('[皮肤与背景] 场景背景交接失败:', error);
+      }
+    }
     tasks.later(() => {
       const ctx = skinBackgroundHookContext.get(patcher);
       for (const entry of listeners()) {
@@ -479,7 +488,8 @@ export function watchWindowShow(
   tasks: TaskScope,
   windowNames: readonly string[],
   onShow: (windowName: string, args: unknown[]) => void,
-  globalObject: LayaRuntimeWindow = window as LayaRuntimeWindow
+  globalObject: LayaRuntimeWindow = window as LayaRuntimeWindow,
+  sceneReady: () => boolean = () => isBackgroundUiScene(locator, globalObject)
 ): void {
   const followUpDelaysMs = [0, 200, 600];
   let listeners = windowShowListeners.get(patcher);
@@ -489,7 +499,7 @@ export function watchWindowShow(
   }
   const forwardTo = listeners;
   forwardTo.push((windowName, args) => {
-    if (!windowNames.includes(windowName) || !isBackgroundUiScene(locator, globalObject)) return;
+    if (!windowNames.includes(windowName) || !sceneReady()) return;
     for (const delay of followUpDelaysMs) {
       tasks.later(() => {
         try {
@@ -677,7 +687,7 @@ export function resolveWallPaperOpenMethodHost(
   topMenu: UnknownRecord,
   methodName: string
 ): UnknownRecord | null {
-  if (Object.hasOwn(topMenu, methodName) && typeof topMenu[methodName] === 'function') {
+  if (Object.prototype.hasOwnProperty.call(topMenu, methodName) && typeof topMenu[methodName] === 'function') {
     return topMenu;
   }
   const constructorProto = asRecord(asRecord(topMenu.constructor)?.prototype);
@@ -1044,14 +1054,15 @@ export function watchSceneSwitch(
   onSwitch: () => void,
   globalObject: LayaRuntimeWindow = window as LayaRuntimeWindow,
   onBeforeSwitch?: () => void,
-  sceneReady: () => boolean = () => isBackgroundUiScene(locator, globalObject)
+  sceneReady: () => boolean = () => isBackgroundUiScene(locator, globalObject),
+  onAfterSwitch?: () => void
 ): void {
   let listeners = sceneSwitchCompleteListeners.get(patcher);
   if (!listeners) {
     listeners = [];
     sceneSwitchCompleteListeners.set(patcher, listeners);
   }
-  listeners.push({ onSwitch, onBeforeSwitch, sceneReady });
+  listeners.push({ onSwitch, onBeforeSwitch, onAfterSwitch, sceneReady });
   rememberSkinBackgroundHookContext(patcher, locator, globalObject, tasks);
   tryInstallSceneSwitchCompleteHook(patcher, globalObject, tasks);
   if (sceneReady()) tryInstallShowWindowHook(locator, patcher, globalObject);

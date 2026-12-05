@@ -402,13 +402,16 @@ export function installAnniversaryAssistController(
         }
         if (!bindContext()) return;
         if (!qualifies) {
-          const rejected = await rejectAnniversaryAssistJob(scope, job.id, bound.sent ? bound.result : 'not_sent');
+          const rejected = await rejectAnniversaryAssistJob(scope, job.id,
+            bound.sent && typeof bound.result === 'number' && bound.result > 0 ? 'game_rejected'
+              : bound.sent ? bound.result : 'not_sent');
           if (!bindContext()) return;
           if (!rejected.ok) throw new Error(errorMessage(rejected.error));
           setUi({
             phase: 'idle', state: 'waiting',
             message: bound.sent ? '本次绑定未成功，稍后自动重新匹配' : '绑定前条件已变化，任务已释放，稍后自动重试',
           });
+          if (bound.sent) rerun = true;
           return;
         }
         rerun = true;

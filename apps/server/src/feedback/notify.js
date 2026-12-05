@@ -82,22 +82,6 @@ export function notifyAdminFeedbackCreated(ticket) {
   }));
 }
 
-/** 用户补传附件后通知管理端，避免只有正文没有图时漏看。 */
-export function notifyAdminFeedbackAttachments(ticket, savedCount) {
-  if (!feedbackMailEnabled() || !(savedCount > 0)) return;
-  const recipients = feedbackAdminNotifyRecipients();
-  if (!recipients.length) return;
-  const subject = `【小抄工单】新增附件 · ${TYPE_LABELS[ticket.type] || ticket.type}`;
-  const total = Array.isArray(ticket.attachments) ? ticket.attachments.length : 0;
-  const text = [
-    `工单 ${ticket.token} 刚上传 ${savedCount} 个附件，当前共 ${total} 个。`,
-    '',
-    ticketAdminViewUrl(ticket.token),
-    ticketPublicViewUrl(ticket.token)
-  ].join('\n');
-  queueFeedbackMail(() => sendFeedbackMail({ to: recipients, subject, text }));
-}
-
 function userVisibleFieldsChanged(before, after) {
   return before.status !== after.status
     || String(before.publicNote || '') !== String(after.publicNote || '')

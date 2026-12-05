@@ -1,0 +1,74 @@
+declare const __XIAOCHAO_DEV_RELOAD_URL__: string;
+
+interface HotReloadOptions {
+  readSource(): Promise<string>;
+  isSafe(): boolean;
+  execute(source: string): void;
+  report(message: string): void;
+}
+
+/** 构建内容变化后暂存，到大厅再替换小抄，保留游戏页面和登录会话。 */
+export function createDevHotReload(options: HotReloadOptions) {
+  let previous: string | null = null;
+  let pending: string | null = null;
+  let running = false;
+  let disposed = false;
+  return {
+    async check(): Promise<void> {
+      if (running || disposed) return;
+      running = true;
+      try {
+        const source = await options.readSource();
+        if (disposed) return;
+        if (!source.includes('==UserScript==') || !source.includes('__XIAOCHAO_STARTUP__')) return;
+        if (previous === null) previous = source;
+        else if (source !== previous) {
+          previous = source;
+          pending = source;
+          options.report('发现新构建，回到大厅后自动生效，无需刷新或重新登录');
+        }
+        if (pending && options.isSafe()) {
+          const next = pending;
+          pending = null;
+          options.execute(next);
+          options.report('本地新构建已生效，游戏页面未刷新');
+        }
+      } catch {
+        // 构建中或本机服务暂时停止时，继续保留当前运行代码。
+      } finally {
+        running = false;
+      }
+    },
+    dispose(): void { disposed = true; pending = null; }
+  };
+}
+
+export function installUserscriptDevHotReload(): void {
+  const url = typeof __XIAOCHAO_DEV_RELOAD_URL__ === 'string' ? __XIAOCHAO_DEV_RELOAD_URL__ : '';
+  if (!url) return;
+  const bag = window as unknown as Record<string, unknown>;
+  if (typeof bag.__xcDevHotReloadDispose === 'function') bag.__xcDevHotReloadDispose();
+  if (bag.__xcDevLoaderManaged === true) return;
+  const reload = createDevHotReload({
+    async readSource() {
+      const response = await fetch(`${url}?hot=${Date.now()}`, {
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(4000)
+      });
+      if (!response.ok) throw new Error('本地构建未就绪');
+      return response.text();
+    },
+    isSafe() {
+      const engineering = bag.__XIAOCHAO_ENGINEERING__ as { getSeatState?: () => { inGame?: boolean } } | undefined;
+      return engineering?.getSeatState?.()?.inGame === false;
+    },
+    execute(source) {
+      // 先编译成功，再由 bootstrap 卸载上一轮的小抄生命周期；不重载游戏。
+      const run = new Function(source);
+      run();
+    },
+    report(message) { console.info('[小抄热更新]', message); }
+  });
+  const timer = window.setInterval(() => { void reload.check(); }, 5000);
+  bag.__xcDevHotReloadDispose = () => { window.clearInterval(timer); reload.dispose(); };
+  void reload.check();
+}

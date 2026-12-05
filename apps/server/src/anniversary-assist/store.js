@@ -214,6 +214,9 @@ async function pickPartner(client, row, now) {
     AND (candidate.ready->>'resetAt')::bigint>$6 AND (candidate.ready->>'canReceive')::boolean
     AND NOT EXISTS (SELECT 1 FROM anniversary_ledger AS completed
       WHERE completed.giver_scope=$3 AND completed.receiver_scope=candidate.scope_key AND completed.day_key=$7)
+    AND NOT EXISTS (SELECT 1 FROM anniversary_job AS rejected
+      WHERE rejected.assignee_scope=$3 AND rejected.partner_scope=candidate.scope_key
+      AND rejected.day_key=$7 AND rejected.status='closed' AND rejected.result='"game_rejected"'::jsonb)
     AND NOT EXISTS (SELECT 1 FROM anniversary_job AS sent
       JOIN anniversary_verify AS proof ON proof.job_id=sent.id
       WHERE sent.assignee_scope=$3 AND sent.partner_scope=candidate.scope_key AND sent.day_key=$7

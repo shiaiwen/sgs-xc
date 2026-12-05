@@ -11,7 +11,6 @@ import {
   loginFeedbackAdmin
 } from './admin-auth.js';
 import {
-  notifyAdminFeedbackAttachments,
   notifyAdminFeedbackCreated,
   notifyUserFeedbackSubmitted,
   notifyUserFeedbackUpdated
@@ -30,7 +29,7 @@ import {
 } from './store.js';
 
 const VALID_TYPES = new Set(['bug', 'feature', 'other']);
-const VALID_STATUSES = new Set(['received', 'processing', 'fixed', 'rejected']);
+const VALID_STATUSES = new Set(['received', 'processing', 'waiting', 'fixed', 'closed']);
 const VALID_PLATFORMS = new Set(['electron', 'userscript', '']);
 
 const rateBuckets = new Map();
@@ -195,7 +194,6 @@ export function createFeedbackRoutes() {
       working = (await appendFeedbackAttachment(token, result.attachment)) || working;
       saved.push(result.attachment);
     }
-    notifyAdminFeedbackAttachments(working, saved.length);
     return context.json({
       attachments: toPublicAttachments(token, working.attachments, working),
       saved: toPublicAttachments(token, saved, working),
@@ -283,7 +281,8 @@ export function createFeedbackRoutes() {
       patch.retainAttachments = body.retainAttachments;
     }
     if (body?.status !== undefined) {
-      const status = String(body.status).trim();
+      const rawStatus = String(body.status).trim();
+      const status = rawStatus === 'rejected' ? 'closed' : rawStatus;
       if (!VALID_STATUSES.has(status)) return context.json({ error: 'invalid_status' }, 400);
       patch.status = status;
     }
