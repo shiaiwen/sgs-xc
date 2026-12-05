@@ -75,6 +75,7 @@ import {
   setAnniversaryAssistController
 } from '../features/anniversary-assist/anniversary-assist-registry';
 import { installDdzShopAutoExchange } from '../features/ddz-shop/ddz-shop-auto-exchange';
+import { installBlessRateController } from '../features/bless/bless-rate-controller';
 import { installShanhetuController } from '../features/shanhetu';
 import { createPeixiuRouteStore, installExtraAssistController } from '../features/extra-assist';
 import { installAutoHgController } from '../features/auto-hg';
@@ -408,6 +409,7 @@ function startXiaochaoCore(
   });
   lifecycle.register(officialBackground.dispose);
   lifecycle.register(installRuntimeSearchController());
+  lifecycle.register(installBlessRateController({ cardConfigSource }));
   const secKill = installSecKillController();
   lifecycle.register(secKill.dispose);
   const extraAssist = installExtraAssistController(configStore, {

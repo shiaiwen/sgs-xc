@@ -41,6 +41,8 @@ export interface CardConfigSource {
   getAutoTaskData(): AutoTaskConfigData | null;
   /** 斗地主/单骑无双商店货币四位 ID；配置未就绪时返回 null。 */
   getDdzShopCurrencyGoodsId(): number | null;
+  /** 祈福兑换记录还原累计同心结所需的原始兑换表。 */
+  getBlessExchangeRaw(): unknown;
   /** 山河地图透视表（hd_roguelike.sgs）；配置未就绪时返回 null。 */
   getShanhetuMapData(): ShanhetuMapConfigData | null;
   /** 进阶辅助用的南华/许劭表（cha_spellextend.sgs）；配置未就绪时返回 null。 */
@@ -82,6 +84,7 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
   let spellIdsByName = new Map<string, number[]>();
   let autoTaskData: AutoTaskConfigData | null = null;
   let ddzShopCurrencyGoodsId: number | null = null;
+  let blessExchangeRaw: unknown = null;
   let shanhetuMapData: ShanhetuMapConfigData | null = null;
   let extraAssistData: ExtraAssistConfigData | null = null;
   let spellExtendRaw: unknown = null;
@@ -112,6 +115,7 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
         spellIdsByName = result.spellIdsByName;
         autoTaskData = result.autoTaskData;
         ddzShopCurrencyGoodsId = result.ddzShopCurrencyGoodsId;
+        blessExchangeRaw = result.blessExchangeRaw;
         if (result.autoTaskData) {
           try {
             globalObject.dispatchEvent(new CustomEvent('xiaochao-autotask-config'));
@@ -149,6 +153,9 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
     },
     getDdzShopCurrencyGoodsId() {
       return ddzShopCurrencyGoodsId;
+    },
+    getBlessExchangeRaw() {
+      return blessExchangeRaw;
     },
     getShanhetuMapData() {
       return shanhetuMapData;
@@ -188,13 +195,14 @@ async function loadCardDictionary(
   spellNamesById: Map<number, string>;
   autoTaskData: AutoTaskConfigData | null;
   ddzShopCurrencyGoodsId: number | null;
+  blessExchangeRaw: unknown;
   shanhetuMapData: ShanhetuMapConfigData | null;
   extraAssistData: ExtraAssistConfigData | null;
   spellExtendRaw: unknown;
   generalNames: Map<number, string>;
 }> {
   const archive = await codecs.loadZip(await downloadArchive(resolveConfigUrl(globalObject)));
-  const [playCards, spells, autoTaskData, ddzShopRaw, shanhetuRaw, spellExtendRaw, characterRaw] = await Promise.all([
+  const [playCards, spells, autoTaskData, ddzShopRaw, shanhetuRaw, spellExtendRaw, characterRaw, blessExchangeRaw] = await Promise.all([
     readConfigFile(archive, codecs, 'sys_playcard.sgs'),
     readConfigFile(archive, codecs, 'cha_spell.sgs'),
     loadAutoTaskData(archive, codecs),
@@ -210,7 +218,8 @@ async function loadCardDictionary(
     readConfigFile(archive, codecs, 'character.sgs').catch((error) => {
       console.warn('[xiaochao] 武将名配置读取失败: character.sgs', error);
       return null;
-    })
+    }),
+    readConfigFile(archive, codecs, 'ff_exchange_new.sgs').catch(() => null)
   ]);
   const cards = buildCardDictionary(playCards, spells);
   let shanhetuMapData: ShanhetuMapConfigData | null = null;
@@ -239,6 +248,7 @@ async function loadCardDictionary(
     spellNamesById: buildSpellNamesById(spells),
     autoTaskData,
     ddzShopCurrencyGoodsId: readDdzShopCurrencyGoodsId(ddzShopRaw),
+    blessExchangeRaw,
     shanhetuMapData,
     extraAssistData,
     spellExtendRaw,

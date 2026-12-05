@@ -26,6 +26,7 @@ import {
   isXiaochaoGameplayUiReady
 } from '../skin-background/skin-runtime.ts';
 import type { BlockSettingKey } from './block-effect-settings.ts';
+import { installBlessBackgroundBlock } from './bless-background-block';
 import { applyBlockMessageFilters } from './block-message-filters.ts';
 import { refreshGameEventDispatcher } from '../seat-display/game-scene-locator.ts';
 import {
@@ -129,6 +130,7 @@ export function installBlockEffectsController(
   const patcher = createMethodPatcher();
   const marqueeBlocker = createMarqueeVisibilityBlocker();
   const cleanups: Array<() => void> = [];
+  cleanups.push(installBlessBackgroundBlock(configStore, { globalObject, locator }));
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const unsubscribes: Array<() => void> = [];
   const skillEffects = new Set<UnknownRecord>();

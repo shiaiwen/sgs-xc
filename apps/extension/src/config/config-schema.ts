@@ -43,6 +43,7 @@ export interface XiaochaoConfig {
   'block.noticeWindow': boolean;
   'block.laoXianWindow': boolean;
   'block.probWindow': boolean;
+  'block.blessBackground': boolean;
   'block.shaEffect': boolean;
   'block.shanEffect': boolean;
   'block.healEffect': boolean;
@@ -231,6 +232,7 @@ export const CONFIG_SCHEMA: {
   'block.noticeWindow': booleanDefinition(false, 'SKIP_NOTICE_WINDOW_SWITCH'),
   'block.laoXianWindow': booleanDefinition(false, 'SKIP_LAOXIAN_WINDOW_SWITCH'),
   'block.probWindow': booleanDefinition(false, 'SKIP_PROB_WINDOW_SWITCH'),
+  'block.blessBackground': booleanDefinition(false),
   'block.shaEffect': booleanDefinition(false, 'BLOCK_SHA_EFFECT_SWITCH'),
   'block.shanEffect': booleanDefinition(false, 'BLOCK_SHAN_EFFECT_SWITCH'),
   'block.healEffect': booleanDefinition(false, 'BLOCK_HEAL_EFFECT_SWITCH'),
