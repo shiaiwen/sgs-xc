@@ -26,5 +26,7 @@ commit-message.txt
 # Windows 复制产生的误放截图
 **/image copy*.png
 tests/
-!apps/extension/tests/
-!apps/extension/tests/.gitkeep
+apps\extension\tests
+/apps/extension/tests
+apps/extension/tests/background-static-renderer.test.mjs
+/apps/extension/tests

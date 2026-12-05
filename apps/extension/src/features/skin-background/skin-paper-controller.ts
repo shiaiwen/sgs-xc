@@ -62,7 +62,7 @@ import {
 import { getViewportPageBackground } from './viewport-page-background.ts';
 import { shouldKeepMatchBackground } from './background-scene-handoff.ts';
 import { PAPER_HOME_SCENE_NAMES, PAPER_LOBBY_SCENE_NAMES } from '../../const/paper-all-paper-scene.ts';
-import { isMatchSceneName, isPaperUiScene, mayMutateSkinBackground } from './skin-background-session.ts';
+import { isCurrentMatchScene, isMatchSceneName, isPaperUiScene, mayMutateSkinBackground } from './skin-background-session.ts';
 import {
   asRecord,
   callMethod,
@@ -272,7 +272,7 @@ export function installSkinPaperController(
    * 退出请求后旧画面仍可能显示几秒，等实际换场景再收起背景。
    */
   function inMatch(): boolean {
-    return shouldKeepMatchBackground(Boolean(locator.gameScene()), leavingMatch, locator.scene(), outgoingMatchScene);
+    return shouldKeepMatchBackground(isCurrentMatchScene(locator), leavingMatch, locator.scene(), outgoingMatchScene);
   }
 
   /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。结算窗在背景层之上，这里不收背景。 */
@@ -1230,11 +1230,10 @@ export function installSkinPaperController(
     viewportPageBackground.clear();
   }
 
-  /** 微端/浏览器：画布外留白与大厅页用 DOM 铺底，与 Laya 层配合。 */
+  /** 牌局只由 Laya 在牌桌内绘制；非牌局页面按全局背景设置同步 DOM。 */
   function syncDomPageBackgrounds(show: boolean): void {
-    // 微端的页面可能大于牌局框；html/body 铺底会把框外留白也换成壁纸。
-    // 游戏内背景继续由 renderer 绘制，进入微端时也清掉此前留下的 DOM 铺底。
-    if (options.platform === 'electron') {
+    // 页面可能大于牌局框；所有端在牌局中都禁止 html/body 和 bgDiv 铺底。
+    if (options.platform === 'electron' || inMatch()) {
       clearDomPageBackgrounds();
       return;
     }
@@ -1251,16 +1250,9 @@ export function installSkinPaperController(
       return;
     }
     const payload = { url, type: Number(res?.type) || 0 };
-    const inTable = inMatch();
     const allPaper = configStore.get('skin.allPaper') === true;
-    const hallAllPaper = allPaper && !inTable;
-    // 全局背景在牌局里就预先铺好页面底层，退出时无需等 DOM 图片重新加载。
-    if (inTable && !allPaper) {
-      viewportPageBackground.applyMargins(payload);
-    } else {
-      viewportPageBackground.apply(payload);
-    }
-    if (hasLobbyPageBackgroundContainer() && hallAllPaper) {
+    viewportPageBackground.apply(payload);
+    if (hasLobbyPageBackgroundContainer() && allPaper) {
       lobbyPageBackground.clear();
     } else if (hasLobbyPageBackgroundContainer()) {
       lobbyPageBackground.apply(payload);
@@ -1440,6 +1432,12 @@ export function installSkinPaperController(
       return;
     }
     const sceneName = String(locator.scene()?.SceneName ?? '');
+    // 房间页可能不属于可修改背景的 UI，但离开牌局的清理必须先执行。
+    if (!shouldShow()) {
+      hideBackground();
+      warmMatchBackgroundFile();
+      return;
+    }
     if (PAPER_LOBBY_SCENE_NAMES.includes(sceneName)) {
       if (!wantsHallAutoBackground() || !hasStoredPicture()) {
         hideBackground();
@@ -1452,12 +1450,6 @@ export function installSkinPaperController(
       }
     }
     if (!mayMutateSkinBackground(locator, globalObject, () => true)) return;
-    // 这个页面不该显示时直接收起，不能先挂出来再等下一轮判断，否则会闪一下。
-    if (!shouldShow()) {
-      hideBackground();
-      warmMatchBackgroundFile();
-      return;
-    }
     void syncVisibility();
   }
 
@@ -1468,7 +1460,7 @@ export function installSkinPaperController(
     leavingMatch = false;
     outgoingMatchScene = null;
     const show = shouldShow();
-    if (!show) {
+    if (!show || !isPaperUiScene(locator, globalObject)) {
       hideBackground();
       return;
     }
@@ -1485,7 +1477,8 @@ export function installSkinPaperController(
     warmMatchBackgroundFile();
     watchSceneSwitch(
       locator, patcher, tasks, onBackgroundSceneReady, globalObject, undefined,
-      () => isPaperUiScene(locator, globalObject), handoffBackgroundImmediately
+      // 清理不能受目标页是否支持自定义背景限制，房间和登录页也要收到切换回调。
+      () => true, handoffBackgroundImmediately
     );
     retrySkinBackgroundEventHooks(
       locator, patcher, tasks, globalObject, () => isPaperUiScene(locator, globalObject)

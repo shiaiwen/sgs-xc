@@ -7,7 +7,7 @@ import type { LayaObjectLocator, LayaRuntimeWindow } from '../../adapters/laya-o
 import { readSeatStateFromGameScene } from '../seat-display/seat-game-adapter.ts';
 import { locateGameScene } from '../seat-display/game-scene-locator.ts';
 import { PAPER_HOME_SCENE_NAMES, PAPER_MATCH_SCENE_CLASS_NAME } from '../../const/paper-all-paper-scene.ts';
-import { hasVisibleWallPaperShirtEntry, isBackgroundUiScene } from './skin-runtime.ts';
+import { asRecord, hasVisibleWallPaperShirtEntry, isBackgroundUiScene } from './skin-runtime.ts';
 
 /** 山河图等小地图：无座位 UI，不能按是否已开局来挡背景。 */
 const MAP_SCENE_NAMES = ['RogueLikeBigMapScene', 'RogueSmallMapScene'];
@@ -24,6 +24,21 @@ export function isMatchSceneName(locator: LayaObjectLocator, sceneName: string):
   const target = locator.classPrototype(sceneName);
   if (!matchScene || !target) return false;
   return target === matchScene || Object.prototype.isPrototypeOf.call(matchScene, target);
+}
+
+/** IsGameScene 也可能在房间页为真；只把当前牌局实例当作对局。 */
+export function isCurrentMatchScene(locator: LayaObjectLocator): boolean {
+  const scene = locator.scene();
+  if (!scene) return false;
+  const name = String(scene.SceneName ?? scene.sceneName ?? '');
+  if (/Room|Hall/i.test(name) || PAPER_HOME_SCENE_NAMES.includes(name) || MAP_SCENE_NAMES.includes(name)) return false;
+  const matchPrototype = locator.classPrototype(PAPER_MATCH_SCENE_CLASS_NAME);
+  if (matchPrototype) {
+    return Object.prototype.isPrototypeOf.call(matchPrototype, scene) || isMatchSceneName(locator, name);
+  }
+  // 新版类表可能没有原类名，改看当前场景自己的牌局座位，不能沿用管理器中的旧对象。
+  const seats = asRecord(scene.seatContainer)?.seatUIs;
+  return Boolean(locator.gameScene() === scene && Array.isArray(seats) && seats.length > 0);
 }
 
 /** 开关打开，并且当前已经在大厅或牌局里，才允许盖上自己的背景。 */

@@ -70,6 +70,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   const resizeOwner = {};
   let resource: Partial<BackgroundResource> = store.loadResource();
   let sprite: UnknownRecord | undefined;
+  let tableClip: UnknownRecord | null = null;
   let spriteUrl = '';
   /** 精灵里当前画的内容类型。资源记录在画完之后才更新，判断是否画好要看这个。 */
   let spriteType = Number(resource.type) || BACKGROUND_RESOURCE_TYPE_IMAGE;
@@ -418,6 +419,12 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   function applySpriteLayoutFromStage(): void {
     if (!sprite) return;
     const { width, height } = gameSize();
+    // cover 超出的部分必须裁在牌桌内，不能画到上下留白和容器边缘。
+    if (tableClip) {
+      const Rectangle = laya()?.Rectangle as (new (x: number, y: number, width: number, height: number) => unknown) | undefined;
+      tableClip.scrollRect = Rectangle ? new Rectangle(0, 0, width, height) : { x: 0, y: 0, width, height };
+      callMethod(tableClip, 'size', width, height);
+    }
     const flat = asRecord(sprite.bg);
     const bitmap = bitmapSize(flat);
     const source = resolveBackgroundSourceSize(
@@ -523,8 +530,9 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     if (!sprite) return;
     const layer = backgroundLayer();
     const next = wallpaperStackZOrder(layer);
-    if (Number(sprite.zOrder) === next) return;
-    sprite.zOrder = next;
+    const display = tableClip ?? sprite;
+    if (Number(display.zOrder) === next) return;
+    display.zOrder = next;
     if (layer && typeof layer.updateZOrder === 'function') callMethod(layer, 'updateZOrder');
   }
 
@@ -570,6 +578,17 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       sprite = new SpriteClass();
     }
 
+    tableClip = asRecord(sprite.__xcTableClip);
+    if (!tableClip || tableClip.destroyed === true) {
+      // 裁剪层不继承 SgsSprite 的舞台缩放，尺寸始终是牌桌逻辑尺寸。
+      const SpriteClass = laya()?.Sprite as (new () => UnknownRecord) | undefined;
+      if (!SpriteClass) return false;
+      tableClip = new SpriteClass();
+      tableClip.mouseEnabled = false;
+      tableClip.mouseThrough = true;
+      sprite.__xcTableClip = tableClip;
+    }
+
     layer[SPRITE_MARKER] = sprite;
     sprite.alpha = 1;
     // 背景只铺在底图层，不接点击，避免挡住结算窗点空白关闭。
@@ -585,10 +604,14 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     ensureFlatBackgroundImage();
     bindSpriteStageResize();
 
-    if (!sprite._parent) {
+    if (sprite._parent !== tableClip) {
+      callMethod(sprite, 'removeSelf');
+      callMethod(tableClip, 'addChild', sprite);
+    }
+    if (!tableClip._parent) {
       if (!displayAllowed) sprite.visible = false;
-      callMethod(layer, 'addChild', sprite);
-      sprite.zOrder = wallpaperStackZOrder(layer);
+      callMethod(layer, 'addChild', tableClip);
+      tableClip.zOrder = wallpaperStackZOrder(layer);
       if (typeof layer.updateZOrder === 'function') callMethod(layer, 'updateZOrder');
     } else {
       raiseSpriteAboveWallpaper();
@@ -601,7 +624,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   function detachOwnSprite(): void {
     if (!sprite) return;
     if (sprite === asRecord(backgroundLayer()?.myBg)) return;
-    callMethod(sprite, 'removeSelf');
+    callMethod(tableClip ?? sprite, 'removeSelf');
   }
 
   function setFlatBackgroundVisible(visible: boolean): void {
@@ -647,7 +670,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   function suppressNativeBackground(): void {
     // 大厅直接换掉的是 layer.bg，那张就是自己的图，不能藏。牌局里精灵已经盖住时，bgSprite 上仍是游戏默认图。
     if (globalLayerActive && !ownSpriteAttached()) return;
-    const layer = asRecord(sprite?._parent) ?? backgroundLayer();
+    const layer = backgroundLayer();
     const layerBg = asRecord(layer?.bg);
     const bgSprite = asRecord(layer?.bgSprite);
     if (!layer) return;
@@ -751,13 +774,13 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     const layer = backgroundLayer();
     if (!layer || layer.destroyed === true) return false;
     if (!isLayerAttached()) {
-      callMethod(sprite, 'removeSelf');
+      callMethod(tableClip ?? sprite, 'removeSelf');
       sprite.visible = true;
       sprite.mouseEnabled = false;
       sprite.mouseThrough = true;
-      callMethod(layer, 'addChild', sprite);
+      callMethod(layer, 'addChild', tableClip ?? sprite);
       layer[SPRITE_MARKER] = sprite;
-      sprite.zOrder = wallpaperStackZOrder(layer);
+      (tableClip ?? sprite).zOrder = wallpaperStackZOrder(layer);
       if (typeof layer.updateZOrder === 'function') callMethod(layer, 'updateZOrder');
     }
     sprite.visible = true;
