@@ -1,4 +1,5 @@
 node_modules/
+/.reference/
 dist/
 out/
 release/
@@ -13,6 +14,7 @@ apps/portal/public/downloads/
 apps/server/data/xiaochao-manifest.json
 apps/server/data/background-config.sqlite
 apps/server/.env
+apps/portal/.env.local
 # 开发过程中的本地调试摘录，以后同类文件一律用 .tmp- 开头
 .tmp-*
 # Agent 一次性脚本目录、提交草稿、误放截图

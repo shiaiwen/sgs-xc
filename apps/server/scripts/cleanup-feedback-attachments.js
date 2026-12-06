@@ -12,7 +12,7 @@ if (dryRun) {
 } else {
   const token = process.env.FEEDBACK_ADMIN_TOKEN;
   if (!token) throw new Error('执行清理需要设置 FEEDBACK_ADMIN_TOKEN；只预览请加 --dry-run');
-  const origin = `http://127.0.0.1:${Number(process.env.PORT) || 8787}`;
+  const origin = `http://127.0.0.1:${Number(process.env.ADMIN_SERVER_PORT) || 8788}`;
   const response = await fetch(`${origin}/admin/feedback-attachments/cleanup`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}` },

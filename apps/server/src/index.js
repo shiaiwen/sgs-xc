@@ -10,7 +10,6 @@ import { createLogRoutes } from './logs-page.js';
 import { captureRequestLog } from './request-log.js';
 import { createVersionRoutes } from './version/routes.js';
 import { createFeedbackRoutes } from './feedback/routes.js';
-import { startFeedbackAttachmentCleanup } from './feedback/cleanup.js';
 import { createAnniversaryAssistRoutes } from './anniversary-assist/routes.js';
 import { createCustomBackgroundRoutes } from './custom-backgrounds/routes.js';
 
@@ -43,6 +42,5 @@ app.route('/', createCustomBackgroundRoutes());
 startGiftCodeRefresh();
 
 serve({ fetch: app.fetch, port }, () => {
-  startFeedbackAttachmentCleanup();
   console.log(`服务已启动 http://127.0.0.1:${port}`);
 });

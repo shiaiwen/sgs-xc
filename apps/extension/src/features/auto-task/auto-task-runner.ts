@@ -1554,6 +1554,84 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
     if (fuli) await claimNewFuLiSetOut(fuli);
   }
 
+  /** 按排位界面的数据与领取协议处理每日胜场和段位奖励。 */
+  async function claimRankRewards(): Promise<void> {
+    const rank = locator.findManagerByPredicate((item) =>
+      typeof item.RequestLevelAward === 'function'
+      && typeof item.RequestSeasonAward === 'function'
+      && typeof item.reqDailyReward === 'function'
+      && 'NewParWeiOriData' in item
+    );
+    if (!rank || !active()) return;
+    const data = asRecord(rank.NewParWeiOriData);
+    const cycle = asRecord(data?.curCycData);
+    const record = asRecord(cycle?.curRecord);
+    const level = Number(asRecord(record?.curLevel)?.level);
+    const cycleId = Number(cycle?.roundId);
+    if (!record || !Number.isSafeInteger(cycleId) || cycleId <= 0) return;
+
+    // 游戏按 rewardId + 1 顺序发每日胜场领奖请求，回包后再看下一档。
+    const config = locator.findManagerByPredicate((item) =>
+      typeof item.GetTTDataByType === 'function' && 'WinRewardList' in item);
+    for (let attempt = 0; attempt < 5 && active(); attempt += 1) {
+      const nextId = Number(rank.NewPWDailyRewardId) + 1;
+      const next = flattenGameCollection(config?.WinRewardList)
+        .map(asRecord).find((item) => Number(item?.Id) === nextId);
+      if (!next || Number(rank.NewPWDailyWinNum) < Number(next.WinNum)
+        || blocked([{ ItemID: next.RewardId, ItemNum: next.RewardCtn }])) break;
+      const sent = claims.throttled(`rank:daily:${cycleId}:${nextId}`,
+        () => call(rank, 'reqDailyReward'));
+      if (sent === false) break;
+      await delay(500);
+      if (Number(rank.NewPWDailyRewardId) < nextId) break;
+    }
+
+    const rankConfig = asRecord(rank.CurRankTypeVo);
+    const session = asRecord(rank.CurSessionVoById);
+    const rankItemBlocked = (items: unknown[]) => blocked(items.map((item) => ({
+      ItemID: Array.isArray(item) ? item[0] : undefined,
+      ItemNum: Array.isArray(item) ? item[1] : undefined
+    })));
+    const claimed = asRecord(data?.curAwardInfo)?.levelAwardState;
+    if (!session || !Array.isArray(claimed) || !Number.isFinite(level)) return;
+    for (const raw of flattenGameCollection(session.LvAwardList)) {
+      if (!active()) return;
+      const reward = asRecord(raw);
+      const rewardLevel = Number(reward?.Level);
+      if (!reward || !Number.isSafeInteger(rewardLevel) || rewardLevel <= 0
+        || rewardLevel > level || Number(reward.TaskId) > 0
+        || !Array.isArray(reward.Itemlist) || !reward.Itemlist.length
+        || claimed.includes(rewardLevel) || rankItemBlocked(reward.Itemlist)) continue;
+      const sent = claims.throttled(`rank:level:${cycleId}:${rewardLevel}`,
+        () => call(rank, 'RequestLevelAward', rewardLevel, cycleId));
+      if (sent !== false) await delay(500);
+    }
+
+    // 历史赛季的结算奖励在 historyAwardDic 中单独记领取状态。
+    const history = asRecord(data?.historyDataDic);
+    const awards = asRecord(data?.historyAwardDic);
+    const seasonIds = history?.keys;
+    if (!Array.isArray(seasonIds) || !awards || !has(rankConfig, 'GetSessionInfo')) return;
+    for (const rawId of seasonIds) {
+      if (!active()) return;
+      const id = Number(rawId);
+      if (!Number.isSafeInteger(id) || id <= 0 || id === cycleId) continue;
+      const past = asRecord(call(history, 'getNumberKey', id));
+      const state = asRecord(call(awards, 'getNumberKey', id));
+      const maxLevel = Number(asRecord(past?.maxLevel)?.level);
+      if (!state || state.seasonAwardState !== false || !Number.isFinite(maxLevel)) continue;
+      const season = asRecord(call(rankConfig, 'GetSessionInfo', id));
+      const rewards = flattenGameCollection(season?.SessionAwardList).map(asRecord);
+      const reward = rewards.find((item) => Number(item?.Level) === maxLevel && !Number(item?.TaskId))
+        ?? rewards.find((item) => Number(item?.Level) === 21 && maxLevel > 21 && !Number(item?.TaskId));
+      if (!reward || !Array.isArray(reward.Itemlist) || !reward.Itemlist.length
+        || rankItemBlocked(reward.Itemlist)) continue;
+      const sent = claims.throttled(`rank:season:${id}`,
+        () => call(rank, 'RequestSeasonAward', id));
+      if (sent !== false) await delay(500);
+    }
+  }
+
   // ---------- 邮件 ----------
 
   async function claimMail(): Promise<void> {
@@ -2424,6 +2502,7 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
       runStep('武将福利', claimNewFuLiWelfare);
       runStep('任务', claimTasks);
       claimActivities().catch((error) => console.warn('[自动领取] 活动失败:', error));
+      runStep('排位', claimRankRewards);
       runStep('邮件', claimMail);
       runStep('福利', claimWelfare);
       runStep('公会三敲', beatGuildDrums);

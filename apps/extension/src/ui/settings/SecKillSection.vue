@@ -118,6 +118,7 @@ function onToggle(item: SecKillItem): void {
 }
 .xiaochao-seckill-entry__body {
   padding: 2px 4px 6px;
+  overflow-x: auto;
 }
 .xiaochao-seckill-entry__empty {
   margin: 0 10px 4px;
@@ -126,18 +127,19 @@ function onToggle(item: SecKillItem): void {
 }
 .xiaochao-seckill-entry__item {
   display: flex;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
   align-items: center;
-  gap: 8px;
-  margin: 0 10px 4px;
-  padding: 5px 8px;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 5px 6px;
   border: 1px solid rgba(242, 222, 156, 0.16);
   border-radius: 6px;
   color: #f2de9c;
-  font-size: 12.5px;
+  font-size: 10.5px;
   cursor: pointer;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .xiaochao-seckill-entry__item:hover {
   border-color: rgba(242, 222, 156, 0.34);
@@ -148,11 +150,12 @@ function onToggle(item: SecKillItem): void {
 }
 .xiaochao-seckill-entry__item input {
   flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  margin: 0;
   accent-color: #d4b56a;
 }
 .xiaochao-seckill-entry__item-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
 }
 </style>

@@ -9,7 +9,7 @@ alwaysApply: false
 
 ## 本轮：把旧版明牌代码搬过来（第一阶段）
 
-解混淆产物与逐行为规格放在 `.dev-data/mingpai-spec/`（该目录不进版本库）：
+解混淆产物与逐行为规格放在 `.reference/mingpai-spec/`（该目录不进版本库）：
 
 | 文件 | 内容 |
 | --- | --- |

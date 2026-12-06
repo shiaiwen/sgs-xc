@@ -6,30 +6,17 @@ import {
   toPublicAttachments
 } from './attachments.js';
 import {
-  adminLoginEnabled,
-  isFeedbackAdminAuthorized,
-  loginFeedbackAdmin
-} from './admin-auth.js';
-import {
   notifyAdminFeedbackCreated,
-  notifyUserFeedbackSubmitted,
-  notifyUserFeedbackUpdated
+  notifyUserFeedbackSubmitted
 } from './notify.js';
 import {
   appendFeedbackAttachment,
-  cleanupFeedbackAttachments,
   createFeedbackTicket,
-  deleteFeedbackTicket,
   findFeedbackTicket,
-  findFeedbackTicketRecord,
-  listFeedbackTickets,
-  toAdminTicket,
-  toPublicTicket,
-  updateFeedbackTicket
+  toPublicTicket
 } from './store.js';
 
 const VALID_TYPES = new Set(['bug', 'feature', 'other']);
-const VALID_STATUSES = new Set(['received', 'processing', 'waiting', 'fixed', 'closed']);
 const VALID_PLATFORMS = new Set(['electron', 'userscript', '']);
 
 const rateBuckets = new Map();
@@ -59,20 +46,6 @@ function allowCreate(context) {
   fresh.push(now);
   rateBuckets.set(ip, fresh);
   return true;
-}
-
-function readAdminToken(context) {
-  const header = context.req.header('authorization') || '';
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match?.[1]?.trim() || '';
-}
-
-function assertAdmin(context) {
-  const bearer = readAdminToken(context);
-  if (!isFeedbackAdminAuthorized(bearer)) {
-    return context.json({ error: 'unauthorized' }, 401);
-  }
-  return null;
 }
 
 function normalizeContact(body) {
@@ -221,84 +194,6 @@ export function createFeedbackRoutes() {
         'Cache-Control': 'private, max-age=3600'
       }
     });
-  });
-
-  /** 管理端账号密码登录，返回 Bearer 会话令牌。 */
-  routes.post('/admin/feedback/login', async (context) => {
-    if (!adminLoginEnabled()) {
-      return context.json({ error: 'login_disabled' }, 503);
-    }
-    const body = await context.req.json().catch(() => null);
-    const username = String(body?.username || '').trim();
-    const password = String(body?.password || '');
-    if (!username || !password) {
-      return context.json({ error: 'invalid_payload' }, 400);
-    }
-    const session = loginFeedbackAdmin(username, password);
-    if (!session) {
-      return context.json({ error: 'invalid_credentials' }, 401);
-    }
-    return context.json({
-      sessionToken: session.sessionToken,
-      expiresAt: session.expiresAt
-    });
-  });
-
-  // 手动清理在服务进程内执行，与状态更新共用连接池，避免离线脚本与线上一致性问题。
-  routes.post('/admin/feedback-attachments/cleanup', async (context) => {
-    const denied = assertAdmin(context);
-    if (denied) return denied;
-    return context.json(await cleanupFeedbackAttachments());
-  });
-
-  routes.get('/admin/feedback', async (context) => {
-    const denied = assertAdmin(context);
-    if (denied) return denied;
-    const tickets = (await listFeedbackTickets()).map((item) => toAdminTicket(item));
-    return context.json({ tickets });
-  });
-
-  routes.delete('/admin/feedback/:token', async (context) => {
-    const denied = assertAdmin(context);
-    if (denied) return denied;
-    const token = String(context.req.param('token') || '').trim();
-    const existing = await findFeedbackTicketRecord(token);
-    if (!existing) return context.json({ error: 'not_found' }, 404);
-    await deleteFeedbackTicket(token);
-    return context.json({ ok: true });
-  });
-
-  routes.patch('/admin/feedback/:token', async (context) => {
-    const denied = assertAdmin(context);
-    if (denied) return denied;
-    const existing = await findFeedbackTicket(context.req.param('token'));
-    if (!existing) return context.json({ error: 'not_found' }, 404);
-    const body = await context.req.json().catch(() => null);
-    const patch = {};
-    // 只有管理端能保留重要资料；用户上传或查询不能自行关闭过期清理。
-    if (body?.retainAttachments !== undefined) {
-      if (typeof body.retainAttachments !== 'boolean') return context.json({ error: 'invalid_retention' }, 400);
-      patch.retainAttachments = body.retainAttachments;
-    }
-    if (body?.status !== undefined) {
-      const rawStatus = String(body.status).trim();
-      const status = rawStatus === 'rejected' ? 'closed' : rawStatus;
-      if (!VALID_STATUSES.has(status)) return context.json({ error: 'invalid_status' }, 400);
-      patch.status = status;
-    }
-    if (body?.publicNote !== undefined) patch.publicNote = String(body.publicNote || '').slice(0, 2000);
-    if (body?.internalNote !== undefined) patch.internalNote = String(body.internalNote || '').slice(0, 4000);
-    if (body?.fixedVersion !== undefined) {
-      patch.fixedVersion = String(body.fixedVersion || '').slice(0, 32);
-      if (patch.fixedVersion && body?.changelogUrl === undefined) {
-        patch.changelogUrl = `https://log.95chong.cn/#${patch.fixedVersion}`;
-      }
-    }
-    if (body?.changelogUrl !== undefined) patch.changelogUrl = String(body.changelogUrl || '').slice(0, 512);
-    if (body?.hidden === true) patch.hidden = true;
-    const updated = await updateFeedbackTicket(existing.token, patch);
-    notifyUserFeedbackUpdated(existing, updated);
-    return context.json(toAdminTicket(updated));
   });
 
   return routes;

@@ -5,7 +5,7 @@ alwaysApply: false
 
 # 明牌分支点清单
 
-脚本里**没有技能名**（名字来自游戏数据），所以核对只能按技能号。下表左列是 `.dev-data/appbak/xiaochao-pretty.js` 里 `PubGsCMoveCard`、`GsCRoleOptTargetNtf`、`PubGsCUseSpell`、`CGsRoleSpellOptRep` 四个入口上被特殊处理的分支，右列是本项目的实现位置。
+脚本里**没有技能名**（名字来自游戏数据），所以核对只能按技能号。下表左列是 `.reference/appbak/xiaochao-pretty.js` 里 `PubGsCMoveCard`、`GsCRoleOptTargetNtf`、`PubGsCUseSpell`、`CGsRoleSpellOptRep` 四个入口上被特殊处理的分支，右列是本项目的实现位置。
 
 ## 一、看牌 / 亮牌
 

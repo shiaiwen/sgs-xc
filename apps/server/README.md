@@ -32,6 +32,10 @@ npm start
 
 礼包码每 `3600` 秒拉一次上游 `https://xiaochao.org/api/game-gift-codes`，启动时先拉一次。拉到的码写进 `data/gift-codes-upstream.json`，接口把它排前面，`data/gift-codes.json` 里手写的码补在后面，同一个码只留一条。上游拉不动时保留上一份缓存，缓存也没有才只返回手写的那份。所以要临时加码，改 `data/gift-codes.json` 即可；上游已经下架、但手写文件里还留着的码仍会返回，需要自己删掉。
 
+上游新版列表需要游戏账号编号：在服务端环境变量中配置 `GIFT_CODE_UPSTREAM_ACCOUNT_ID`（游戏内数字账号 ID，不是登录名）。刷新时会将其作为 `accountId` 查询参数发送。也可以在 `GIFT_CODE_UPSTREAM_URL` 中直接带上该参数；单独配置账号变量时以账号变量为准。未配置或账号无效时，上游可能返回 204，刷新保留旧缓存并提示配置账号。
+
+服务端只读该账号可见的礼包码列表，不申请或消耗上游兑换票据。因此该列表受配置账号在上游的领取记录影响，并非所有账号的完整列表。上游成功返回空列表时会清空上游缓存；手工维护的码仍会返回。客户端继续从本服务读取列表，按自己的账号记录尝试兑换。
+
 换上游地址设 `GIFT_CODE_UPSTREAM_URL`，换刷新间隔设 `GIFT_CODE_REFRESH_MS`。`data/gift-codes-upstream.json` 是运行时缓存，不进版本库。
 
 `/api/xiaochao-version` 读 `data/xiaochao-manifest.json`，返回 `version`、`notes`、`pageUrl`、`appUrl`、`appSha256`。文件缺失或内容不是 JSON 时返回 `{ "ok": false }`，状态码 404。
@@ -60,9 +64,9 @@ npm run migrate:feedback -- --apply
 修改处理说明或在两种结束状态之间切换不会重置期限。重新进入 `received` 或 `processing` 会取消清理计时，再次处理完成时重新计时。
 已有的结束工单缺少完成时间时，从首次检查起获得完整的 30 天保留期。
 
-管理端 `PATCH /admin/feedback/:token` 可传 `{"retainAttachments":true}` 保留重要附件，传 `false` 恢复按原期限清理。
+管理台的登录、工单列表、修改、删除和附件清理现由独立 `D:\workspace\admin-server` 提供，默认监听 `8788`；通过共享 `DATABASE_URL` 读写同一工单表，附件目录指向原服务端数据目录。管理服务启动后立即检查一次附件保留期，此后每 24 小时自动清理。`PATCH /admin/feedback/:token` 可传 `{"retainAttachments":true}` 保留重要附件，传 `false` 恢复按原期限清理。公开提交、进度查询、附件上传和公开下载仍由本服务的 `8787` 接口处理。
 
-门户工单管理登录在环境变量中配置 `FEEDBACK_ADMIN_USERNAME` 与 `FEEDBACK_ADMIN_PASSWORD`，调用 `POST /admin/feedback/login` 获取 `sessionToken`，后续管理接口在 `Authorization: Bearer` 里带上该令牌，有效期 24 小时。清理脚本等自动化仍可使用 `FEEDBACK_ADMIN_TOKEN`。保留标记和重新打开均无法恢复已经删除的文件。
+管理台服务配置 `FEEDBACK_ADMIN_USERNAME` 与 `FEEDBACK_ADMIN_PASSWORD`，调用 `POST /admin/feedback/login` 获取 `sessionToken`，后续管理接口在 `Authorization: Bearer` 里带上该令牌，有效期 24 小时。清理脚本等自动化可使用管理台服务的 `FEEDBACK_ADMIN_TOKEN`。保留标记和重新打开均无法恢复已经删除的文件。
 
 ### 工单邮件通知
 
@@ -81,7 +85,7 @@ npm run migrate:feedback -- --apply
 
 任一 SMTP 必填项缺失时不发信，接口照常；发信失败只打 `[feedback-mail]` 日志。
 
-在服务器服务目录的 `.env` 中填入以上配置。SMTP 密码使用邮箱服务商提供的授权码；不要提交到 Git。部署脚本不会上传本地 `.env`。修改后需重启服务并更新进程环境。
+在小抄服务和管理台服务各自的 `.env` 中填入邮件配置，以便新工单通知和状态进展通知都能发送。SMTP 密码使用邮箱服务商提供的授权码；不要提交到 Git。修改后需分别重启对应服务并更新进程环境。
 
 配置后在服务目录运行 `npm run check:mail`，检查 SMTP 连接与认证；运行 `npm run check:mail -- --send` 会向 `FEEDBACK_ADMIN_NOTIFY_TO` 发送一封测试邮件。命令自动读取当前目录的 `.env`，已有进程环境变量优先。测试邮件提交成功后仍需确认邮箱实际收到。
 
@@ -89,7 +93,7 @@ npm run migrate:feedback -- --apply
 公开查询不再给已清理附件返回下载地址，原下载地址返回 HTTP 410。删除失败不标记成功，下次检查重试。
 
 在仓库根目录可手动预览或执行，预览不会修改任何工单和附件。
-实际执行需先启动本地服务，并在命令终端设置与服务一致的 `FEEDBACK_ADMIN_TOKEN`（自定义端口也需设置相同的 `PORT`）；命令通过受保护的 `POST /admin/feedback-attachments/cleanup` 接口执行：
+实际执行需先启动 `admin-server`，并在命令终端设置与服务一致的 `FEEDBACK_ADMIN_TOKEN`（自定义端口设置 `ADMIN_SERVER_PORT`）；命令通过受保护的 `POST /admin/feedback-attachments/cleanup` 接口执行：
 
 ```bash
 npm run cleanup:feedback -w apps/server -- --dry-run
