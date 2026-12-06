@@ -59,6 +59,11 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
       const document = parseStoredDocument(raw);
       const source: Record<string, unknown> = { ...(document?.values || {}) };
       let shouldPersist = Boolean(document) && document?.version !== CONFIG_DOCUMENT_VERSION;
+      // 三国秀从登场动画拆出：仅在新键缺失时继承旧值，以后两项独立保存。
+      if (source['block.avatarShow'] === undefined && typeof source['block.entranceEffect'] === 'boolean') {
+        source['block.avatarShow'] = source['block.entranceEffect'];
+        shouldPersist = true;
+      }
       // 文档内键改名：rogue → shanhetu（只在新键缺失时拷贝）
       if (source['rogue.mapEnabled'] !== undefined && source['shanhetu.mapEnabled'] === undefined) {
         source['shanhetu.mapEnabled'] = source['rogue.mapEnabled'];

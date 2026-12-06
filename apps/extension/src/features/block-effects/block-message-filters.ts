@@ -26,15 +26,14 @@ export interface BlockMessageFilterOptions {
 
 /**
  * 在协议分发前改写消息：击杀特效把 Type 置 0；他人动态皮肤把别人的皮肤回包
- * state 置 0；势力口号删除游戏读取的 data.protoObj 使其不显示；动画表情删掉
- * 别人的大表情 protoObj 使其不显示。
+ * state 置 0；返回 true 表示屏蔽整条聊天消息，保留协议对象不做破坏性改写。
  * 必须在游戏处理该协议前调用。
  */
 export function applyBlockMessageFilters(
   payload: UnknownRecord,
   className: string,
   options: BlockMessageFilterOptions
-): void {
+): boolean | void {
   if (options.killEffect && isGameRewardPointMessage(className, payload)) {
     suppressGameRewardPointPayload(payload);
     return;
@@ -42,12 +41,11 @@ export function applyBlockMessageFilters(
   if (options.chatEmotion && isChatMessage(className)) {
     const chat = readChatRecord(payload);
     if (chat && options.isOtherPlayerBigFaceMessage(chat)) {
-      hideChatProto(payload);
-      return;
+      return true;
     }
   }
-  if (options.factionSlogan && (isChatMessage(className) || containsFactionSlogan(payload))) {
-    if (containsFactionSlogan(payload)) clearChatProto(payload);
+  if (options.factionSlogan && isChatMessage(className)) {
+    if (containsFactionSlogan(payload)) return true;
     if (isChatMessage(className)) return;
   }
   if (className === 'ClientGeneralSkinRep' && options.otherSkinState) {
@@ -65,6 +63,10 @@ function isChatMessage(className: string): boolean {
 
 /** 聊天正文：游戏读 data.protoObj 前，聊天字段挂在 data 上。 */
 function readChatRecord(payload: UnknownRecord): UnknownRecord | null {
+  const protocol = asRecord(payload.Protocol) ?? asRecord(payload.protocol) ?? payload;
+  const protocolData = asRecord(protocol.Data) ?? asRecord(protocol.data);
+  const chat = asRecord(protocolData?.ProtoObj) ?? asRecord(protocolData?.protoObj);
+  if (chat) return chat;
   const data = asRecord(payload.data) ?? asRecord(payload.Data);
   if (data) return data;
   return isChatPayload(payload) ? payload : null;
@@ -72,16 +74,6 @@ function readChatRecord(payload: UnknownRecord): UnknownRecord | null {
 
 function isChatPayload(record: UnknownRecord): boolean {
   return 'SpokerMan' in record || 'spokerMan' in record || 'chatMsg' in record || 'ChatMsg' in record;
-}
-
-/** 删掉聊天协议对象，游戏读不到大表情就不会画。 */
-function hideChatProto(payload: UnknownRecord): void {
-  for (const record of [payload, asRecord(payload.data) ?? asRecord(payload.Data)]) {
-    if (!record) continue;
-    for (const key of ['protoObj', 'ProtoObj', 'proto', 'msg']) {
-      hideProperty(record, key);
-    }
-  }
 }
 
 function asRecord(value: unknown): UnknownRecord | null {
@@ -155,27 +147,4 @@ function chatRecords(payload: UnknownRecord): UnknownRecord[] {
 
 function normalizeChatText(value: string): string {
   return value.replace(/<[^>]*>/g, '').replace(/\u0000/g, '').trim();
-}
-
-/** 删掉协议对象，并清掉已经解析出来的口号原文。网页端常从 ProtoObj 直接画。 */
-function clearChatProto(payload: UnknownRecord): void {
-  for (const chat of chatRecords(payload)) {
-    for (const key of ['protoObj', 'ProtoObj', 'proto', 'msg']) {
-      hideProperty(chat, key);
-    }
-    for (const [key, value] of Object.entries(chat)) {
-      if (typeof value !== 'string') continue;
-      if (!FACTION_SLOGANS.has(normalizeChatText(value))) continue;
-      chat[key] = '';
-    }
-  }
-}
-
-function hideProperty(record: UnknownRecord, key: string): void {
-  if (!(key in record)) return;
-  try {
-    Object.defineProperty(record, key, { configurable: true, value: undefined });
-  } catch {
-    try { delete record[key]; } catch { /* 冻结对象上删不掉时，上面的空字符串仍然生效。 */ }
-  }
 }

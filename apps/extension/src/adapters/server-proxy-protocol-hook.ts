@@ -39,6 +39,8 @@ interface EventHookRecord {
 }
 
 const hookedEventTargets = new WeakMap<UnknownRecord, EventHookRecord>();
+// 热更新会重新执行模块，模块内 WeakMap 不能识别仍挂在游戏对象上的旧钩子。
+const SHARED_EVENT_HOOK = Symbol.for('sgsxc.protocolEventHook');
 
 /**
  * 安装协议钩子。管理器可能晚于脚本出现，故定时补扫；
@@ -89,13 +91,15 @@ function hookEventIfNeeded(
 ): void {
   if (!target || subscribedTargets.has(target)) return;
   if (typeof target.event !== 'function') return;
-  let hook = hookedEventTargets.get(target);
+  const shared = (target as Record<PropertyKey, unknown>)[SHARED_EVENT_HOOK] as EventHookRecord | undefined;
+  let hook = hookedEventTargets.get(target) ?? shared;
   if (!hook) {
     // 首个功能负责装包装；后来的功能只订阅，不能再次包装或覆盖旧回调。
     hook = { subscriptions: new Set() };
     if (!installPersistentEventHook(target, hook)) return;
-    hookedEventTargets.set(target, hook);
+    Object.defineProperty(target, SHARED_EVENT_HOOK, { value: hook, configurable: true });
   }
+  hookedEventTargets.set(target, hook);
   hook.subscriptions.add(subscription);
   subscribedTargets.add(target);
   subscription.diagnostics.hookedTargets.push(label);
@@ -113,6 +117,7 @@ function installPersistentEventHook(
   if (typeof initial !== 'function') return false;
   let underlying = initial as (this: unknown, type: unknown, data: unknown, ...rest: unknown[]) => unknown;
   const wrapper = function (this: unknown, type: unknown, data: unknown, ...rest: unknown[]) {
+    if (hook.subscriptions.size === 0) return underlying.apply(this, [type, data, ...rest]);
     return runProtocolHook(type, data, hook.subscriptions, () => (
       underlying.apply(this, [type, data, ...rest])
     ));

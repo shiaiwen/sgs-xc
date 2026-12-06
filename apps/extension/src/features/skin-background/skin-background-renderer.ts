@@ -11,7 +11,12 @@ import {
   BACKGROUND_RESOURCE_TYPE_SPINE,
   BACKGROUND_RESOURCE_TYPE_VIDEO
 } from '../../const/background-resource-type.ts';
-import { BACKGROUND_VIDEO_MIN_FRAME_INTERVAL_MS } from '../../const/background-video.ts';
+import {
+  BACKGROUND_VIDEO_KEEPALIVE_EDGE_PX,
+  BACKGROUND_VIDEO_KEEPALIVE_OPACITY,
+  BACKGROUND_VIDEO_MIN_FRAME_INTERVAL_MS,
+  BACKGROUND_VIDEO_RESUME_INTERVAL_MS
+} from '../../const/background-video.ts';
 import { HALL_BACKDROP_REAPPLY_MS } from '../../const/paper-hall-cover.ts';
 import { setNativeWallpaperCover, setNativeWallpaperCovered, setPresentedWallpaperUrl } from './skin-background-native-cover.ts';
 import { isUploadedBackgroundUrl } from '../../const/uploaded-background.ts';
@@ -61,6 +66,8 @@ export interface SkinBackgroundRendererOptions {
   patcher?: MethodPatcher;
   /** 上传项存的是本机文件编号，画之前换成能加载的地址。 */
   resolveUploaded?: (resource: Partial<BackgroundResource>) => Promise<Partial<BackgroundResource>>;
+  /** 新背景已经换上、旧视频不再用这个地址之后，才丢掉之前的临时地址。 */
+  releaseRetiredBlobs?: (playingUrl: string) => void;
 }
 
 /** 在 BackgroundLayer 上绘制静态图或骨骼动画背景。 */
@@ -161,6 +168,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     const bitmap = bitmapSize(flat);
     const typeNum = spriteType;
     const video = videoElement;
+    const mainEffect = idleEffects[typeNum === BACKGROUND_RESOURCE_TYPE_SPINE ? 'daiji' : 'xingxiang'];
     return isBackgroundDisplayReady({
       type: typeNum,
       bitmapWidth: bitmap.width,
@@ -168,7 +176,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       videoFrameReady: Boolean(video && video.readyState >= 2 && videoFirstFrameDrawn),
       videoDrawWidth: videoDrawSize.width,
       videoDrawHeight: videoDrawSize.height,
-      effectDrawn: Object.keys(idleEffects).length > 0
+      effectDrawn: mainEffect?.__xcBackgroundReady === true && mainEffect.destroyed !== true
     });
   }
 
@@ -797,7 +805,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     const url = String(resource.url || '').trim();
     if (!url) return;
     if (reattachPresentedSprite()) return;
-    if (ownSpriteAttached()) {
+    if (ownSpriteAttached() && ownPictureReady()) {
       raiseSpriteAboveWallpaper();
       suppressNativeGameBackground();
       startNativeWallpaperHold();
@@ -1047,8 +1055,18 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   function mountVideoToDom(video: HTMLVideoElement): void {
     const body = globalObject.document?.body;
     if (!body || video.isConnected) return;
-    video.style.cssText =
-      'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';
+    const edge = BACKGROUND_VIDEO_KEEPALIVE_EDGE_PX;
+    // 必须留在画面内，浏览器才持续解码。放到画面外时，过一会儿视频会被停掉，背景就卡住。
+    video.style.cssText = [
+      'position:fixed',
+      'left:0',
+      'top:0',
+      `width:${edge}px`,
+      `height:${edge}px`,
+      `opacity:${BACKGROUND_VIDEO_KEEPALIVE_OPACITY}`,
+      'pointer-events:none',
+      'z-index:-1'
+    ].join(';');
     body.appendChild(video);
   }
 
@@ -1203,8 +1221,35 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     if (ownPictureReady()) revealOwnBackground();
   }
 
+  let videoResumeAt = 0;
+
+  /** 浏览器会把正在播的视频停掉。背景还该显示时，隔一会儿再让它继续播。 */
+  function keepVisibleVideoPlaying(): void {
+    const video = videoElement;
+    if (!video || !displayAllowed || !videoFrameLoop) return;
+    if (!video.paused && !video.ended && !video.error) return;
+    const now = performance.now();
+    if (now - videoResumeAt < BACKGROUND_VIDEO_RESUME_INTERVAL_MS) return;
+    videoResumeAt = now;
+    const source = video.currentSrc || video.src;
+    void (async () => {
+      try {
+        if (video.error && source) {
+          video.removeAttribute('src');
+          video.load();
+          video.src = source;
+          video.load();
+        }
+        await video.play();
+      } catch {
+        // 这一轮没播起来，下一轮间隔过了再试。
+      }
+    })();
+  }
+
   /** 播放中视频的当前时间每帧都在变，帧循环不限次数的话，屏幕刷新多快就要往显卡传多少次。 */
   function drawVideoFrameOnTick(): void {
+    keepVisibleVideoPlaying();
     if (performance.now() - lastVideoUploadAt < BACKGROUND_VIDEO_MIN_FRAME_INTERVAL_MS) return;
     drawVideoFrame();
   }
@@ -1564,6 +1609,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   function drawEffects(url: string, type: number, width: number, height: number): boolean {
     const EffectClass = resolveEffectClass(type === BACKGROUND_RESOURCE_TYPE_SK_EFFECT ? 'BaseEffect' : 'BaseSpineEffect');
     if (!EffectClass || !sprite) return false;
+    const group = idleEffects;
     const extension = type === BACKGROUND_RESOURCE_TYPE_SK_EFFECT ? 'sk' : 'json';
     const [parts, action] = type === BACKGROUND_RESOURCE_TYPE_SPINE
       ? [['beijing', 'daiji', 'qianjing'], 'DaiJi']
@@ -1572,19 +1618,46 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       const effect = new EffectClass();
       callMethod(sprite, 'addChild', effect);
       effect.AutoReleaseRes = true;
-      callMethod(effect, 'InitEffect', `${url}/${part}.${extension}`, action, true);
+      idleEffects[part] = effect;
+      const loadedEvent = asRecord(EffectClass)?.[
+        type === BACKGROUND_RESOURCE_TYPE_SK_EFFECT ? 'ANIMATION_LOAD_COMPLETE' : 'SPINE_EFFECT_LOAD_COMPLETE'
+      ];
+      const ready = () => {
+        if (idleEffects[part] !== effect || effect.destroyed === true) return;
+        effect.__xcBackgroundReady = true;
+        layout();
+        revealOwnBackground();
+      };
+      if (loadedEvent) callMethod(effect, 'once', loadedEvent, resizeOwner, ready);
+      // 新版背景层的动作名来自各皮肤配置，不一定叫 DaiJi；索引 0 可播放其实际动作。
+      const partAction = type === BACKGROUND_RESOURCE_TYPE_SPINE && part === 'beijing' ? 0 : action;
+      callMethod(effect, 'InitEffect', `${url}/${part}.${extension}`, partAction, true, false);
       callMethod(effect, 'playEffect');
+      if (effect.inited === true) ready();
       if (type === BACKGROUND_RESOURCE_TYPE_SK_EFFECT && width > 0 && height > 0) {
         callMethod(effect, 'size', width, height);
       }
-      idleEffects[part] = effect;
     }
+    tasks.later(() => {
+      if (idleEffects !== group) return;
+      if (!ownPictureReady()) {
+        wallpaperPresented = false;
+        if (sprite) sprite.visible = false;
+        restoreNativeGameBackground();
+        console.warn('[小抄背景] 动态皮肤未就绪，已保留官方背景:', url);
+      }
+    }, BACKGROUND_MEDIA_PROBE_TIMEOUT_MS);
     return true;
   }
 
   function commitNativeSuppressionOrRestore(): boolean {
     // 画好了，只是这一页不显示：算设置成功，等能显示时再盖住游戏底图。
     if (!displayAllowed) return true;
+    if (!ownPictureReady() && !wallpaperPresented) {
+      if (sprite) sprite.visible = false;
+      restoreNativeGameBackground();
+      return false;
+    }
     if (!ownBackgroundMounted()) {
       // 图还挂在背景层上时，结算重建默认底图不能先把官方图放出来。
       if (ownSpriteAttached() || wallpaperPresented) {
@@ -1628,7 +1701,10 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       return setBackground(playable, persist, url);
     }
     const initPromise = tasks.poll(() => backgroundLayer() && init(), 160, 500);
-    if (!(await initPromise)) return false;
+    if (!(await initPromise)) {
+      options.releaseRetiredBlobs?.(spriteUrl);
+      return false;
+    }
     const typeNum = Number(type);
     const drawnFromSameSource = Boolean(spriteSourceUrl) && spriteSourceUrl === url;
     const reapply = needsBackgroundReapply() || (spriteUrl !== url && !drawnFromSameSource);
@@ -1647,11 +1723,15 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       }
       if (!applied) {
         restoreNativeGameBackground();
+        options.releaseRetiredBlobs?.(spriteUrl);
         return false;
       }
       applyPresentationFilter(typeNum);
       revealOwnBackground();
-      if (ownPictureReady() && !commitNativeSuppressionOrRestore()) return false;
+      if (ownPictureReady() && !commitNativeSuppressionOrRestore()) {
+        options.releaseRetiredBlobs?.(spriteUrl);
+        return false;
+      }
       const keptUrl = persistedUrl && (typeNum === BACKGROUND_RESOURCE_TYPE_IMAGE || isUploadedBackgroundUrl(persistedUrl))
         ? persistedUrl
         : url;
@@ -1659,16 +1739,24 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
       spriteSourceUrl = keptUrl === url ? '' : keptUrl;
       resource = { url: keptUrl, type: typeNum, width: Number(width), height: Number(height) };
       if (persist) store.saveResource(resource as BackgroundResource);
+      options.releaseRetiredBlobs?.(spriteUrl);
     } else if (typeNum === BACKGROUND_RESOURCE_TYPE_VIDEO) {
       applyPresentationFilter(typeNum);
       revealOwnBackground();
-      if (ownPictureReady() && !commitNativeSuppressionOrRestore()) return false;
+      if (ownPictureReady() && !commitNativeSuppressionOrRestore()) {
+        options.releaseRetiredBlobs?.(spriteUrl);
+        return false;
+      }
       await resumeVideoPlayback();
     } else {
       applyPresentationFilter(typeNum);
       revealOwnBackground();
-      if (ownPictureReady() && !commitNativeSuppressionOrRestore()) return false;
+      if (ownPictureReady() && !commitNativeSuppressionOrRestore()) {
+        options.releaseRetiredBlobs?.(spriteUrl);
+        return false;
+      }
     }
+    options.releaseRetiredBlobs?.(spriteUrl);
     return true;
   }
 

@@ -77,6 +77,11 @@ export const BLOCK_EFFECT_SETTINGS: readonly BlockSetting[] = [
     tooltip: '自动关闭南华老仙的天书特效窗口'
   },
   {
+    key: 'block.avatarShow',
+    label: '三国秀',
+    tooltip: '屏蔽进入房间时三国秀的座位动画与全屏展示'
+  },
+  {
     key: 'block.entranceEffect',
     label: '登场动画',
     tooltip: '屏蔽武将、皮肤及山河首领进场动画'

@@ -22,6 +22,9 @@ export const UPLOADED_BACKGROUND_PREVIEW_WIDTH = 320;
 export const UPLOADED_BACKGROUND_PREVIEW_JPEG_QUALITY = 0.8;
 export const UPLOADED_BACKGROUND_PREVIEW_TIMEOUT_MS = 8_000;
 
+/** 上传预览没画出来时，两次重新读文件的最短间隔。 */
+export const UPLOADED_PREVIEW_RETRY_INTERVAL_MS = 5_000;
+
 /** 列表最后的上传格子。 */
 export const UPLOAD_TILE_FILL = 'rgba(26,22,19,0.6)';
 export const UPLOAD_TILE_BORDER = '#8A7650';

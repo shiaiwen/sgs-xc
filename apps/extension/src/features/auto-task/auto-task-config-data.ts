@@ -18,6 +18,16 @@ export interface AutoTaskConfigData {
   goodsNames: ReadonlyMap<number, string>;
   /** 新周卡、新月卡每日奖励：ff_dbs_pay_gift 的 new_card_content。 */
   newPrivilegeCards: readonly NewPrivilegeCardConfig[];
+  /** 官阶冲刺达标奖励，随配置包解析一次。 */
+  officerRunRewards: readonly OfficerRunRewardConfig[];
+}
+
+export interface OfficerRunRewardConfig {
+  Id: number;
+  Stage: number;
+  NeedUpPoint: number;
+  officerIds: readonly number[];
+  rewards: readonly { itemId: number; itemNum: number }[];
 }
 
 export interface NewPrivilegeCardConfig {
@@ -35,7 +45,8 @@ export const AUTO_TASK_CONFIG_FILES = [
   'gn_newoldBack.sgs',
   'cha_dbs_general_series.sgs',
   'sys_gs_dbs_fs_goodsbaseinfo.sgs',
-  'ff_dbs_pay_gift.sgs'
+  'ff_dbs_pay_gift.sgs',
+  'hd_officer_run3.sgs'
 ] as const;
 
 export type AutoTaskConfigFileName = typeof AUTO_TASK_CONFIG_FILES[number];
@@ -152,8 +163,23 @@ export function buildAutoTaskConfigData(
     returnUnlockTaskIds,
     seriesList,
     goodsNames,
-    newPrivilegeCards: readNewPrivilegeCards(files['ff_dbs_pay_gift.sgs'])
+    newPrivilegeCards: readNewPrivilegeCards(files['ff_dbs_pay_gift.sgs']),
+    officerRunRewards: readOfficerRunRewards(files['hd_officer_run3.sgs'])
   };
+}
+
+function readOfficerRunRewards(file: unknown): OfficerRunRewardConfig[] {
+  return asArray(rootOf(file)?.Reward).flatMap((entry) => {
+    const row = asRecord(entry);
+    const Id = Number(row?.id);
+    const Stage = Number(row?.stage);
+    const NeedUpPoint = Number(row?.needUpPoint ?? 0);
+    const officerIds = String(row?.officerids ?? '').split(',').map(Number);
+    if (!Number.isInteger(Id) || Id <= 0 || !Number.isInteger(Stage) || Stage <= 0
+      || !Number.isFinite(NeedUpPoint) || NeedUpPoint < 0
+      || officerIds.length < 2 || officerIds.some((id) => !Number.isInteger(id) || id <= 0)) return [];
+    return [{ Id, Stage, NeedUpPoint, officerIds, rewards: parsePrivilegeRewards(row?.reward) }];
+  });
 }
 
 function readNewPrivilegeCards(file: unknown): NewPrivilegeCardConfig[] {

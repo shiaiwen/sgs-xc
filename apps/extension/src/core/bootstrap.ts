@@ -475,6 +475,7 @@ function startXiaochaoCore(
     }
   }
   lifecycle.register(installMicroClientMessageSource(gameEvents, window, {
+    shouldDropProtocolEvent: (_className, payload) => blockEffects.shouldDropMessage(payload),
     mutateMessage: (payload, className) => {
       // 登录协议回包：账号可能已切换，立刻同步账号配置，不再 1s 轮询。
       if (/ClientLoginRep/i.test(className)) {

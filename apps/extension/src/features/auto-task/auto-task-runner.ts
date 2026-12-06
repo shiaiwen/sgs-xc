@@ -15,11 +15,13 @@ import type { AutoTaskConfigData } from './auto-task-config-data.ts';
 import {
   TAVERN_TASK_IDS,
   claimTask,
+  claimableOfficerTaskIds,
   collectTasks,
   flattenGameCollection,
   isHuanLeDouItem,
   isTaskExcluded,
   isUnacceptedTask,
+  officerTaskCanAward,
   rewardLooksLikeGeneral,
   rewardsBlocked,
   rewardsContainDiJiaQuan,
@@ -477,6 +479,45 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
     const direct = resolveMethod(taskManager, 'TaskManager', 'reqTaskProgressByIds')
       ?? taskManager.ReqTaskProgressByIds;
     if (typeof direct === 'function') direct.call(taskManager, [...ids]);
+  }
+
+  /** 复用每轮领取调度和官阶服务器状态，不创建窗口、轮询或协议代理。 */
+  async function claimOfficerTasks(): Promise<void> {
+    const officer = manager('OfficerManager');
+    if (!active() || !officer || !has(officer, 'SendClientGJGetTaskPointReq')) return;
+    const ids = claimableOfficerTaskIds(officer);
+    for (const id of ids) {
+      if (!active()) return;
+      const sent = claims.throttled(`officer:task:${id}`, () => {
+        if (!officerTaskCanAward(officer, id)) return false;
+        return call(officer, 'SendClientGJGetTaskPointReq', id);
+      });
+      if (sent) await delay(600);
+    }
+  }
+
+  async function claimOfficerRunRewards(): Promise<void> {
+    const officer = manager('OfficerManager');
+    if (!active() || !officer || !has(officer, 'SendClientOfficerRun3GetOfficerAwardReq')
+      || !has(officer, 'GetOfficerRunCommonRewardState')
+      || !call(officer, 'OnCheckOfficerRunCommonRewardRed')) return;
+    const data = asRecord(officer.curOfficerRunCommonData);
+    const actId = Number(data?.actId);
+    const level = Number(data?.initOfficerLevel || officer.OfficerSLv);
+    if (!Number.isInteger(actId) || actId <= 0 || !Number.isFinite(level)) return;
+    for (const reward of deps.configData()?.officerRunRewards ?? []) {
+      if (!active()) return;
+      if (reward.Stage !== actId || level < reward.officerIds[0] || level > reward.officerIds[1]
+        || blocked(reward.rewards)
+        || call(officer, 'GetOfficerRunCommonRewardState', reward) !== 1) continue;
+      const sent = claims.throttled(`officer:run:${actId}:${reward.Id}`, () => {
+        if (Number(asRecord(officer.curOfficerRunCommonData)?.actId) !== actId
+          || !call(officer, 'OnCheckOfficerRunCommonRewardRed')
+          || call(officer, 'GetOfficerRunCommonRewardState', reward) !== 1) return false;
+        return call(officer, 'SendClientOfficerRun3GetOfficerAwardReq', actId, reward.Id);
+      });
+      if (sent) await delay(600);
+    }
   }
 
   async function claimTasks(): Promise<void> {
@@ -2501,6 +2542,10 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
       tasks.later(() => claimFreeBlessDraws(blessNewManager()), 0);
       runStep('武将福利', claimNewFuLiWelfare);
       runStep('任务', claimTasks);
+      runStep('官阶任务与冲刺', async () => {
+        await claimOfficerTasks();
+        await claimOfficerRunRewards();
+      });
       claimActivities().catch((error) => console.warn('[自动领取] 活动失败:', error));
       runStep('排位', claimRankRewards);
       runStep('邮件', claimMail);

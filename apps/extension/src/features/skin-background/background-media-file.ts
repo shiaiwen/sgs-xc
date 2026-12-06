@@ -117,7 +117,15 @@ async function captureVideoFrame(blob: Blob): Promise<Blob | null> {
       video.onseeked = () => finish(true);
       video.onloadeddata = () => {
         const duration = Number.isFinite(video.duration) ? video.duration : 0;
-        video.currentTime = Math.min(UPLOADED_BACKGROUND_PREVIEW_SEEK_SECONDS, duration / 2);
+        const target = duration > 0
+          ? Math.min(UPLOADED_BACKGROUND_PREVIEW_SEEK_SECONDS, duration / 2)
+          : 0;
+        // 目标时间是 0 时再赋值不会触发跳转完成，预览会一直空着。
+        if (!(target > 0)) {
+          finish(true);
+          return;
+        }
+        video.currentTime = target;
       };
       video.src = url;
     });

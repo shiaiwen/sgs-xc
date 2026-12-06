@@ -55,6 +55,7 @@ export interface XiaochaoConfig {
   'block.selfSkinEffect': boolean;
   'block.killEffect': boolean;
   'block.entranceEffect': boolean;
+  'block.avatarShow': boolean;
   'block.otherSkinState': boolean;
   'block.chatEmotion': boolean;
   'block.taskRedDot': boolean;
@@ -244,6 +245,7 @@ export const CONFIG_SCHEMA: {
   'block.selfSkinEffect': booleanDefinition(false, 'BLOCK_SELF_SKIN_EFFECT_SWITCH'),
   'block.killEffect': booleanDefinition(false, 'BLOCK_KILL_EFFECT_SWITCH'),
   'block.entranceEffect': booleanDefinition(false, 'BLOCK_ENTRANCE_EFFECT_SWITCH'),
+  'block.avatarShow': booleanDefinition(false),
   'block.otherSkinState': booleanDefinition(false, 'BLOCK_SKIN_STATE_SWITCH'),
   'block.chatEmotion': booleanDefinition(false, 'BLOCK_CHAT_EMOTION_SWITCH'),
   'block.taskRedDot': booleanDefinition(false, 'RED_DOT_BLOCK_SWITCH'),

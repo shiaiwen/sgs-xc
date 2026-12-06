@@ -530,6 +530,9 @@ export function installOfficialBackgroundController(
         const result = original.apply(this, args);
         hideLockNodes(this);
         paintItemMark(this);
+        if (isSkinItem) {
+          rebindSelectButton(this, true);
+        }
         return result;
       });
     }
@@ -625,6 +628,15 @@ export function installOfficialBackgroundController(
     if (patcher.isWrapped(menu, 'onShowLiveitems')) return;
     patcher.wrap(menu, 'onShowLiveitems', (original) => function (this: UnknownRecord, ...args: unknown[]) {
       if (this !== menu) return original.apply(this, args);
+      const panel = asRecord(this.livePanel);
+      // clearItems 会清空两页的格子，却可能留下动态面板。原生方法遇到面板就直接返回，
+      // 因而必须先拆掉这个空壳，才能重新按 LiveBgConfs 创建动态列表。
+      if (panel && (panel.destroyed === true || !itemsOf(this, 'wallPaperLiveItems').length)) {
+        callMethod(panel, 'removeSelf');
+        if (panel.destroyed !== true) callMethod(panel, 'destroy', true);
+        this.livePanel = null;
+        this.wallPaperLiveItems = [];
+      }
       const result = original.apply(this, args);
       if (isOfficialBackgroundOn() || isSkinPaperOn()) {
         prepareLiveItems(this);
@@ -641,7 +653,10 @@ export function installOfficialBackgroundController(
 
   /** 动态皮肤格子和静态皮肤格子一样，去锁、点击只写本地。 */
   function prepareLiveItems(menu: UnknownRecord): void {
-    itemsOf(menu, 'wallPaperLiveItems').forEach((item) => prepareItem(item, true));
+    itemsOf(menu, 'wallPaperLiveItems').forEach((item) => {
+      if (isOfficialBackgroundOn()) unlockUsedData(item.data);
+      prepareItem(item, true);
+    });
   }
 
   /** 原生排完主题格子后只隐藏确定的重复项，把新高度交回原来的收起/展开流程。 */
@@ -969,7 +984,8 @@ export function installOfficialBackgroundController(
     const openMenu = asRecord(topMenu.wallPaperUI);
     if (!openMenu) return;
     if (menuReady(openMenu) && openMenu.visible !== false) {
-      applyMenuExtension(openMenu, topMenu);
+      // 已经在检查打开的菜单，不再从 applyMenuExtension 回到本检查，避免无限递归。
+      applyMenuExtension(openMenu, null);
       return;
     }
     ensureWallPaperMenuReadyHook(openMenu, topMenu);

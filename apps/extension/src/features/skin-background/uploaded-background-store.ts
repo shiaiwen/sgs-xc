@@ -149,9 +149,34 @@ export function createUploadedBackgroundStore(): UploadedBackgroundStore {
   }
 
   async function readRow(key: string): Promise<UploadedBackgroundRow | null> {
-    const store = (await db()).transaction(STORE, 'readonly').objectStore(STORE);
-    const row = await requestToPromise(store.get(key));
-    return row && typeof row === 'object' ? row as UploadedBackgroundRow : null;
+    const database = await db();
+    return new Promise((resolve, reject) => {
+      const request = database.transaction(STORE, 'readonly').objectStore(STORE).get(key);
+      request.onerror = () => reject(request.error ?? new Error('背景文件读写失败'));
+      request.onsuccess = () => {
+        const row = request.result;
+        if (!row || typeof row !== 'object') {
+          resolve(null);
+          return;
+        }
+        const record = row as UploadedBackgroundRow;
+        if (!(record.blob instanceof Blob)) {
+          resolve(record);
+          return;
+        }
+        const mime = record.blob.type;
+        const isVideo = record.isVideo === true;
+        // 必须在这次读取的回调里立刻把字节复制出来。浏览器过一会儿会让原来的文件句柄失效，
+        // 之后再播、再截预览都会失败，而且看起来还像有文件，不会去下服务器上的那份。
+        record.blob.arrayBuffer().then((buffer) => {
+          record.blob = new Blob([buffer], { type: mime || rowMime(record, isVideo) });
+          resolve(record);
+        }).catch(() => {
+          record.blob = undefined;
+          resolve(record);
+        });
+      };
+    });
   }
 
   async function deleteRow(key: string): Promise<void> {

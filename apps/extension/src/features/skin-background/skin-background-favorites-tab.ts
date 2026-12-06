@@ -21,6 +21,7 @@ import {
 } from '../../const/skin-favorites-grid.ts';
 import {
   UPLOADED_BACKGROUND_FILE_ACCEPT,
+  UPLOADED_PREVIEW_RETRY_INTERVAL_MS,
   UPLOAD_TILE_BORDER,
   UPLOAD_TILE_FILL,
   UPLOAD_TILE_LABEL,
@@ -270,11 +271,23 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     return Boolean(bitmap) && bitmap!.destroyed !== true && bitmap!._destroyed !== true && bitmap!.released !== true;
   }
 
+  function lockPreviewBitmap(texture: UnknownRecord | null | undefined): void {
+    const bitmap = asRecord(texture?.bitmap);
+    if (bitmap) bitmap.lock = true;
+  }
+
+  function unlockPreviewBitmap(texture: UnknownRecord | null | undefined): void {
+    const bitmap = asRecord(texture?.bitmap);
+    if (bitmap) bitmap.lock = false;
+  }
+
   function releasePreview(item: UnknownRecord, background = asRecord(item.bg)): void {
     const cropped = background ? previewTextures.get(background) : undefined;
     if (!background || !cropped) return;
     previewTextures.delete(background);
     const source = asRecord(cropped.__xcSourceTexture);
+    unlockPreviewBitmap(source);
+    unlockPreviewBitmap(cropped);
     callMethod(source, '_removeReference');
     callMethod(cropped, 'destroy', false);
   }
@@ -311,6 +324,9 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     Object.defineProperty(cropped, 'url', { value: String(background.skin || texture.url) });
     callMethod(texture, '_addReference');
     cropped.__xcSourceTexture = texture;
+    // 锁住贴图，避免游戏过一会儿回收没用到的图。上传的预览没有可再下载的地址，回收后格子会空。
+    lockPreviewBitmap(texture);
+    lockPreviewBitmap(cropped);
     releasePreview(item);
     previewTextures.set(background, cropped);
     background.texture = cropped;
@@ -376,7 +392,12 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       const background = asRecord(this.bg);
       if (background) background.visible = true;
       const texture = background?.texture;
-      if (background && texture && texture === previewTextures.get(background) && !textureAlive(texture)) reloadPreview(this);
+      if (options.isUploaded(favorite)) {
+        const current = asRecord(texture);
+        if (!current || !textureAlive(current)) requestUploadedPreview(this, favorite);
+      } else if (background && texture && texture === previewTextures.get(background) && !textureAlive(texture)) {
+        reloadPreview(this);
+      }
     };
     const nativeUpdate = item.updateUI;
     if (typeof nativeUpdate === 'function') {
@@ -427,9 +448,7 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       raiseWallpaperSelectedMark(item, mark);
     }
     addDeleteButton(item, favorite);
-    if (options.isUploaded(favorite)) {
-      void options.uploadPreview(favorite).then((url) => showUploadPreview(item, url));
-    }
+    if (options.isUploaded(favorite)) requestUploadedPreview(item, favorite);
     const { offsetX, offsetY } = skinFavoritesGridPosition(index);
     callMethod(item, 'pos', offsetX, offsetY);
     item.visible = true;
@@ -575,6 +594,21 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     });
   }
 
+  /** 更新选中态也会请求预览；合并并发请求，失败后留出重试间隔。 */
+  const uploadedPreviewRequests = new WeakMap<object, { pending: boolean; retryAt: number }>();
+
+  function requestUploadedPreview(item: UnknownRecord, favorite: BackgroundFavorite): void {
+    if (item.destroyed === true) return;
+    const previous = uploadedPreviewRequests.get(item);
+    if (previous?.pending || Date.now() < (previous?.retryAt ?? 0)) return;
+    const request = { pending: true, retryAt: Date.now() + UPLOADED_PREVIEW_RETRY_INTERVAL_MS };
+    uploadedPreviewRequests.set(item, request);
+    void options.uploadPreview(favorite)
+      .then((url) => showUploadPreview(item, url))
+      .catch((error) => skinTrace('upload-preview-failed', { error: String(error) }))
+      .finally(() => { request.pending = false; });
+  }
+
   /** 提示文字放在上传格子下面那一行开始的空白里。 */
   function createEmptyHint(panel: UnknownRecord, hasFavorites: boolean): UnknownRecord | null {
     const SpriteClass = laya()?.Sprite as (new () => UnknownRecord) | undefined;
@@ -670,9 +704,15 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
   /** 回到动态皮肤页时，把被藏起来的列表还给游戏。 */
   function restoreLiveList(menu: UnknownRecord): void {
     const state = stateOf(menu);
-    const live = state.hiddenLivePanel;
     state.hiddenLivePanel = undefined;
-    if (live && live.destroyed !== true) live.visible = true;
+    // 不能只恢复旧面板的 visible：游戏清过格子或重建菜单后，旧引用可能已失效。
+    // 让原生方法创建/复用当前面板，再通知虚拟列表重画可见范围。
+    callMethod(menu, 'onShowLiveitems');
+    const live = asRecord(menu[WALLPAPER_LIVE_PANEL_KEY]);
+    if (!live || live.destroyed === true) return;
+    live.visible = true;
+    callMethod(live, 'refresh');
+    callMethod(live, 'UpdateDrawContent');
   }
 
   /** 从页签点击参数里取出被点页签的值，参数可能是值、数组或带 target 的事件。 */
@@ -1020,6 +1060,7 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       const group = resolveWallPaperTabGroup(menu);
       if (group && wantsFavoritesTab(group)) ensureTab(menu);
       if (isSelected(menu) && options.enabled()) return showPanel(menu, true);
+      if (options.enabled() && isWallpaperMenuLiveTabValue(group?.SelectedValue)) restoreLiveList(menu);
       return result;
     });
   }
@@ -1049,13 +1090,13 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
         patcher.wrap(wrapTarget, 'onTabClick', (original) => {
           nativeTabClick.set(wrapTarget, original);
           return function (this: UnknownRecord, ...args: unknown[]) {
-            const value = Array.isArray(args[0]) ? args[0][0] : args[0];
+            const value = clickedTabValue(args[0]);
             if (value === TAB_VALUE && options.enabled()) return showPanel(this, true);
             showPanel(this, false, false);
-            // 先还回动态皮肤列表，再让游戏自己切页，游戏对显隐有最终决定权。
-            if (isWallpaperMenuLiveTabValue(clickedTabValue(args[0]))) restoreLiveList(this);
             try {
-              return original.apply(this, args);
+              const result = original.apply(this, args);
+              if (options.enabled() && isWallpaperMenuLiveTabValue(value)) restoreLiveList(this);
+              return result;
             } finally {
               stateOf(this).loadMoreVisibility = undefined;
             }
@@ -1115,10 +1156,9 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     showPanel(menu, false);
     const state = stateOf(menu);
     if (state.tabBound) {
-      const prototype = Object.getPrototypeOf(menu) as UnknownRecord | null;
       const eventName = state.tabEvent || String(asRecord(group?.constructor)?.TAP_CLICKED || 'TAP_CLICKED');
-      const native = prototype ? nativeTabClick.get(prototype) : undefined;
-      callMethod(group, 'off', eventName, menu, prototype?.onTabClick);
+      const native = nativeTabClick.get(menu);
+      callMethod(group, 'off', eventName, menu, tabClickHandler(menu));
       if (native) {
         callMethod(group, 'off', eventName, menu, native);
         callMethod(group, 'on', eventName, menu, native);

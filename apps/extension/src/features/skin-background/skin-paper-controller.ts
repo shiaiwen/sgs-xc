@@ -141,7 +141,8 @@ export function installSkinPaperController(
     store,
     tasks,
     patcher,
-    resolveUploaded: (resource) => resolvePlayableResource(resource)
+    resolveUploaded: (resource) => resolvePlayableResource(resource),
+    releaseRetiredBlobs: (playingUrl) => releaseRetiredBlobs(playingUrl)
   });
   const lobbyPageBackground = getLobbyPageBackground();
   const viewportPageBackground = getViewportPageBackground();
@@ -166,16 +167,43 @@ export function installSkinPaperController(
   let leavingMatch = false;
   let outgoingMatchScene: unknown = null;
 
-  function revokeRuntimeBlobUrl(): void {
-    if (!runtimeBlobUrl.startsWith('blob:')) return;
-    try {
-      URL.revokeObjectURL(runtimeBlobUrl);
-    } catch {
-      // 忽略 revoke 失败。
+  /** 已经换成新地址、但视频还可能拿着旧地址。等画面换完再丢掉。 */
+  const retiredBlobUrls: string[] = [];
+
+  function adoptRuntimeBlob(nextUrl: string, source: string, account: string): void {
+    if (runtimeBlobUrl && runtimeBlobUrl !== nextUrl) retiredBlobUrls.push(runtimeBlobUrl);
+    runtimeBlobUrl = nextUrl;
+    runtimeBlobSourceUrl = source;
+    runtimeBlobAccount = account;
+  }
+
+  function releaseRetiredBlobs(playingUrl: string): void {
+    for (let index = retiredBlobUrls.length - 1; index >= 0; index -= 1) {
+      const url = retiredBlobUrls[index] ?? '';
+      if (!url || url === runtimeBlobUrl || url === playingUrl) continue;
+      retiredBlobUrls.splice(index, 1);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // 忽略 revoke 失败。
+      }
     }
+  }
+
+  function revokeRuntimeBlobUrl(): void {
+    const urls = [runtimeBlobUrl, ...retiredBlobUrls];
     runtimeBlobUrl = '';
     runtimeBlobSourceUrl = '';
     runtimeBlobAccount = '';
+    retiredBlobUrls.length = 0;
+    for (const url of urls) {
+      if (!url.startsWith('blob:')) continue;
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // 忽略 revoke 失败。
+      }
+    }
   }
 
   /** 正在读的上传文件。几处同时要同一个文件时共用一次读取，免得后读完的把先读完、正在画的地址撤掉。 */
@@ -194,11 +222,9 @@ export function installSkinPaperController(
         .then((blob) => {
           if (!blob || disposed || paperAccountId() !== account) return '';
           if (runtimeBlobUrl && runtimeBlobSourceUrl === url && runtimeBlobAccount === account) return runtimeBlobUrl;
-          revokeRuntimeBlobUrl();
-          runtimeBlobUrl = URL.createObjectURL(blob);
-          runtimeBlobSourceUrl = url;
-          runtimeBlobAccount = account;
-          return runtimeBlobUrl;
+          const nextUrl = URL.createObjectURL(blob);
+          adoptRuntimeBlob(nextUrl, url, account);
+          return nextUrl;
         })
         .catch((error) => {
           console.warn('[小抄背景] 读取上传的背景失败:', error);
@@ -233,11 +259,9 @@ export function installSkinPaperController(
           if (!response.ok || disposed || paperAccountId() !== account) return '';
           const blob = await response.blob();
           if (runtimeBlobUrl && runtimeBlobSourceUrl === url && runtimeBlobAccount === account) return runtimeBlobUrl;
-          revokeRuntimeBlobUrl();
-          runtimeBlobUrl = URL.createObjectURL(blob);
-          runtimeBlobSourceUrl = url;
-          runtimeBlobAccount = account;
-          return runtimeBlobUrl;
+          const nextUrl = URL.createObjectURL(blob);
+          adoptRuntimeBlob(nextUrl, url, account);
+          return nextUrl;
         })().finally(() => remoteLoads.delete(key));
         remoteLoads.set(key, loading);
       }
@@ -1544,13 +1568,13 @@ export function installSkinPaperController(
       if (typeof window !== 'undefined') {
         window.removeEventListener(CONFIG_ACCOUNT_SYNC_EVENT, onAccountBucketChange);
       }
+      renderer.dispose();
       revokeRuntimeBlobUrl();
       [...uploadPreviews.keys()].forEach(releaseUploadPreviewKey);
       clearDomPageBackgrounds();
       unsubscribes.splice(0).forEach((unsubscribe) => unsubscribe());
       tasks.dispose();
       favoritesTab.dispose();
-      renderer.dispose();
       patcher.restoreAll();
     }
   };

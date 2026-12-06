@@ -44,6 +44,7 @@ import {
 } from './effect-resource-filter.ts';
 import { classifyPlayback, kindFromCard, WUZHONG_SKILL_ID, type PlaybackKind } from './effect-playback.ts';
 import { createProbWindowBlock } from './prob-window-block.ts';
+import { createEntranceEffectBlock } from './entrance-effect-block.ts';
 import {
   PROB_WINDOW_INSTALL_INTERVAL_MS,
   PROB_WINDOW_INSTALL_RETRIES
@@ -104,6 +105,7 @@ const CLOSE_BY_SWITCH: Partial<Record<BlockSettingKey, string>> = {
 export interface BlockEffectsController {
   /** 协议分发前调用，按开关改写击杀、皮肤状态与势力口号消息。 */
   filterMessage(payload: UnknownRecord, className: string): void;
+  shouldDropMessage(payload: UnknownRecord): boolean;
   /** 账号或场景就绪后重挂狗托屏蔽，配置已开时不必再拨开关。 */
   armNoticeBlock(): void;
   /** 配置已开时关闭大厅活动广告窗，进大厅后补一次。 */
@@ -256,12 +258,6 @@ export function installBlockEffectsController(
 
   function userInfoManager(): UnknownRecord | null {
     return locator.manager('UserInfoManger') ?? locator.manager('UserInfoManager');
-  }
-
-  function playNextLegendShow(): void {
-    const manager = userInfoManager();
-    const eventName = asRecord(manager?.constructor)?.PLAY_NEXT_LEGEND_SHOW ?? manager?.PLAY_NEXT_LEGEND_SHOW;
-    callMethod(manager, 'event', eventName);
   }
 
   // ---------- 弹窗 ----------
@@ -659,63 +655,16 @@ export function installBlockEffectsController(
     }
   }
 
+  const entranceEffectBlock = createEntranceEffectBlock(locator, patcher, () => isOn('block.avatarShow'));
+
   function installSceneEffectPatches(): void {
+    // 三国秀三处拦截独立于局内特效安装；首轮探测立即同步执行。
+    void poll(() => entranceEffectBlock.install(), 60, 100);
     if (!isBlockUiReady()) return;
     void poll(() => locator.gameScene()?.SelfSeatUi, 60, 100).then(() => {
       patchSceneSeats(locator.gameScene());
     });
     void (async () => {
-      const userInfo = await poll(
-        () => userInfoManager() ?? locator.managerFromList((manager) => (
-          typeof manager.CheckUserAvatarAnimate === 'function'
-          && Array.isArray(manager.playedList)
-          && Array.isArray(manager.fullAvatarShowUserList)
-        )),
-        60,
-        100
-      );
-      patcher.wrap(userInfo, 'CheckUserAvatarAnimate', (original) => function (this: UnknownRecord, ...args) {
-        const info = asRecord(args[0]);
-        const played = this.playedList;
-        if (
-          !isOn('block.entranceEffect')
-          || !info
-          || !callMethod(this, 'IsInSeat', info.ClientId)
-          || !Array.isArray(played)
-          || played.indexOf(info.ClientId) >= 0
-        ) {
-          return original.apply(this, args);
-        }
-        played.push(info.ClientId);
-        return undefined;
-      });
-
-      const legendManager = await poll(
-        () => locator.managerFromList((manager) => (
-          typeof manager.PlayLegendShow === 'function' && typeof manager.EndFullLegendShow === 'function'
-        )),
-        60,
-        100
-      );
-      patcher.wrap(legendManager, 'PlayLegendShow', (original) => function (this: unknown, ...args) {
-        if (!isOn('block.entranceEffect')) return original.apply(this, args);
-        playNextLegendShow();
-        return undefined;
-      });
-
-      const seatShowPrototype = await poll(() => {
-        const seatList = asRecord(locator.scene()?.seatListView)?.seatList;
-        const firstSeat = Array.isArray(seatList) ? asRecord(seatList[0]) : null;
-        const prototype = asRecord(asRecord(firstSeat?.constructor)?.prototype);
-        return typeof prototype?.PlaySeatShowAnimate === 'function' ? prototype : null;
-      }, 60, 100);
-      patcher.wrap(seatShowPrototype, 'PlaySeatShowAnimate', (original) => function (this: unknown, ...args) {
-        if (!isOn('block.entranceEffect')) return original.apply(this, args);
-        callMethod(this, 'clearAvatarAnimate');
-        playNextLegendShow();
-        return undefined;
-      });
-
       wrapTableRewardPointPrototype(await poll(() => {
         const scene = locator.gameScene();
         if (!scene || typeof scene.showGameRewardPointEffect2 !== 'function') return null;
@@ -1037,8 +986,10 @@ export function installBlockEffectsController(
   async function installSceneSwitchHook(): Promise<void> {
     const sceneManager = await poll(findSceneManager);
     patcher.wrap(sceneManager, 'executeSwitchScene', (original) => function (this: unknown, ...args) {
+      entranceEffectBlock.install();
       if (isBlockUiReady()) installSceneEffectPatches();
       const result = original.apply(this, args);
+      entranceEffectBlock.install();
       const sceneName = asRecord(args[0])?.SceneName;
       if (sceneName) {
         later(() => {
@@ -1397,8 +1348,11 @@ export function installBlockEffectsController(
 
   // ---------- 协议 ----------
 
+  const blockedMessages = new WeakSet<UnknownRecord>();
   function filterMessage(payload: UnknownRecord, className: string): void {
-    applyBlockMessageFilters(payload, className, {
+    // 回包原处理会同步检查并播放三国秀，必须在分发前装好入口，不能 await。
+    entranceEffectBlock.installUserInfo();
+    const blocked = applyBlockMessageFilters(payload, className, {
       killEffect: isOn('block.killEffect'),
       otherSkinState: isOn('block.otherSkinState'),
       factionSlogan: isOn('block.factionSlogan'),
@@ -1406,6 +1360,7 @@ export function installBlockEffectsController(
       isOtherPlayerSkinMessage: (message) => isOtherPlayerSkinMessage(locator, message),
       isOtherPlayerBigFaceMessage: (message) => isOtherPlayerBigFaceMessage(message)
     });
+    if (blocked === true) blockedMessages.add(payload);
   }
 
   /** 聊天消息是不是别的玩家发的大表情。认不准时返回 false，不改。 */
@@ -1494,6 +1449,7 @@ export function installBlockEffectsController(
 
   return {
     filterMessage,
+    shouldDropMessage: (payload) => blockedMessages.has(payload),
     armNoticeBlock: applyNoticeBlockState,
     armAdBlock,
     dispose() {

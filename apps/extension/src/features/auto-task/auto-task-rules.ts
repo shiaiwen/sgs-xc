@@ -186,6 +186,26 @@ export function shouldClaimOfficerSalaryReward(skipHuanLeDou: boolean): boolean 
   return !skipHuanLeDou;
 }
 
+/** 官阶通知字典中正数为可领帅点，0 为已领；这里的 id 是官阶任务 id。 */
+export function officerTaskCanAward(officer: UnknownRecord, id: number): boolean {
+  if (!Number.isInteger(id) || id <= 0) return false;
+  // 社区绑定任务与游戏按钮一致，尚未触发入口时不能领取。
+  if (id === 2401 && (officer.TaskHasClick ?? officer.taskHasClick) !== true) return false;
+  const statuses = asRecord(officer.TaskStatusDic ?? officer.taskStatusDic);
+  return !!statuses && typeof statuses.get === 'function' && Number(statuses.get.call(statuses, id)) > 0;
+}
+
+export function claimableOfficerTaskIds(officer: UnknownRecord): number[] {
+  const statuses = asRecord(officer.TaskStatusDic ?? officer.taskStatusDic);
+  if (!statuses || !Array.isArray(statuses.keys) || typeof statuses.get !== 'function') return [];
+  const ids = new Set<number>();
+  for (const key of statuses.keys) {
+    const id = Number(key);
+    if (officerTaskCanAward(officer, id)) ids.add(id);
+  }
+  return [...ids];
+}
+
 export function shouldSkipFreeShopGoodForHuanLeDou(
   skipHuanLeDou: boolean,
   goodsId: number,
