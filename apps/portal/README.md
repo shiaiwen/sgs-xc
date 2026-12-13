@@ -24,7 +24,13 @@ updated: 2026-09-30
 正文支持标题、列表、表格和代码块。
 ```
 
-首页导航里的「关于我」指向 `/about`。要加新入口，改 `src/components/site-header.tsx` 里的链接。
+首页导航里的`关于我`指向 `/about`。要加新入口，改 `src/components/site-header.tsx` 里的链接。
+
+## 常见问题文档
+
+`/faq` 默认展示按文件名排序的第一篇文档。左侧目录（手机上位于正文上方）显示 `title`，子页面描述使用 `description`。新增 `content/faq/*.md` 后，构建时自动生成 `/faq/文件名` 并加入目录和站点地图。开源说明在 `content/faq/open-source.md`。
+
+`content/faq/auto-bot.md` 是 `自动挂机`，正文与 `../extension/docs/自动挂机用户手册.md` 保持同步；更新手册时也需更新门户这份正文。
 
 ## 上线前
 

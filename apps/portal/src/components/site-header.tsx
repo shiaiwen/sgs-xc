@@ -1,17 +1,13 @@
-import Link from "next/link";
 import { AuthorTipTrigger } from "@/components/author-tip-entry";
 import { site } from "@/lib/site";
 
 const links: { href: string; label: string; external?: boolean }[] = [
   { href: "/", label: "首页" },
+  { href: "/faq", label: "常见问题" },
   { href: "https://log.95chong.cn", label: "更新日志", external: true },
-  {
-    href: "https://my.feishu.cn/wiki/SkOKwhsYUiQGrWkFTyPcNpMDnwd?from=from_copylink",
-    label: "开源",
-    external: true,
-  },
 ];
 
+// 站内入口用普通链接。客户端跳转在静态站点上会先预取到整页，第一次点击没有反应。
 function NavLinks({ className }: { className: string }) {
   return links.map((link) =>
     link.external ? (
@@ -25,9 +21,9 @@ function NavLinks({ className }: { className: string }) {
         {link.label}
       </a>
     ) : (
-      <Link key={link.href} href={link.href} className={className}>
+      <a key={link.href} href={link.href} className={className}>
         {link.label}
-      </Link>
+      </a>
     ),
   );
 }
@@ -36,9 +32,9 @@ export function SiteHeader() {
   return (
     <header className="site-header z-20 flex shrink-0 items-center">
       <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-6 sm:px-8">
-        <Link href="/" className="site-header__brand">
+        <a href="/" className="site-header__brand">
           {site.name}
-        </Link>
+        </a>
         <nav className="site-header__nav hidden sm:flex" aria-label="主导航">
           <div className="site-header__nav-links">
             <NavLinks className="site-header__link" />
