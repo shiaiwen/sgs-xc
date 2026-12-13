@@ -32,6 +32,7 @@ export interface LayaRuntimeWindow extends GameRuntimeWindow {
  * 从监听者的 caller 取回单例。格式：[事件名, 分发器, 单例上必有的键]。
  */
 const MANAGER_LOOKUPS: Record<string, readonly [string, string?, string?]> = {
+  AchievementManager: ['ClientDbsGetuserachinfoRep'],
   ActivityGameDataManager: ['RksSWJGDataNtf'],
   ActivityManager: ['ClientJDInfoNtf'],
   BlessManager: ['ClientQifuRankRep'],
@@ -73,7 +74,8 @@ const METHOD_SIGNATURES: Record<string, Record<string, string | readonly string[
     GetNoGetTaskDataByTaskID: ['IsFromServer', 'encode', '!1'],
     RequestAcceptTask: ['quest_id', 'op_type', 'kOpAccept']
   },
-  NewSecKillManager: { ReqBuySeckillGoods: 'newSecKill_baseID' }
+  NewSecKillManager: { ReqBuySeckillGoods: 'newSecKill_baseID' },
+  UserInfoManger: { getGeneralRankReq: ['RankStart', 'RankCount', 'Nickname'] }
 };
 
 /** 舞台子节点 layerOrder 与语义层名的对应；用于按层找窗口。 */

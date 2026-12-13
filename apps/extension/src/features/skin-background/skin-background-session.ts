@@ -26,6 +26,18 @@ export function isMatchSceneName(locator: LayaObjectLocator, sceneName: string):
   return target === matchScene || Object.prototype.isPrototypeOf.call(matchScene, target);
 }
 
+/**
+ * 现在能不能换上新脚本。
+ * 座位还在不代表正在出牌：房间页也会留下座位，不能因此一直不换。
+ * 场景刚被拆掉的那几秒，座位记录仍记着在局里，这时也不换，避免拆到一半的画面。
+ */
+export function canReplaceRunningScript(locator: LayaObjectLocator, seatsStillRecorded: boolean): boolean {
+  if (!seatsStillRecorded) return true;
+  const scene = locator.scene();
+  if (!scene) return false;
+  return !isCurrentMatchScene(locator);
+}
+
 /** IsGameScene 也可能在房间页为真；只把当前牌局实例当作对局。 */
 export function isCurrentMatchScene(locator: LayaObjectLocator): boolean {
   const scene = locator.scene();

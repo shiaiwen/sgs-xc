@@ -77,8 +77,10 @@ export function installSeatStateController(
         return;
       }
       if (event.type === 'game-ended') {
-        stopPolling?.();
-        stopPolling = null;
+        // 结算协议通常先于离开牌桌到达，此时场景仍含本局座位。
+        // 必须继续观察后续大厅切换，否则最后一次 refresh 会保留 inGame=true，
+        // 热更新加载器也会永久等待“退出牌局”。
+        ensurePolling();
         scheduleRefresh();
         return;
       }

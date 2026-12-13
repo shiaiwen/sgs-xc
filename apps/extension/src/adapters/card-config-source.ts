@@ -13,13 +13,12 @@ import {
   type AutoTaskConfigData,
   type AutoTaskConfigFileName
 } from '../features/auto-task/auto-task-config-data.ts';
-import {
-  buildShanhetuMapConfigData,
-  type ShanhetuMapConfigData
-} from '../features/shanhetu/shanhetu-map-config-data.ts';
+import { buildShanhetuMapConfigData } from '../features/shanhetu/shanhetu-map-config-data.ts';
+import type { ShanhetuMapConfigData } from '../features/shanhetu/shanhetu-map-types.ts';
 import type { ExtraAssistConfigData } from '../features/extra-assist/extra-assist-config-data.ts';
 import { buildExtraAssistConfigData } from '../features/extra-assist/extra-assist-config-data.ts';
 import { buildGeneralNameDict } from '../features/shanhetu/shanhetu-change-general.ts';
+import { buildAutoBotTaskConfig, type AutoBotTaskConfig } from '../features/auto-bot/auto-bot-task-config.ts';
 
 type UnknownRecord = Record<string, unknown>;
 export type CardConfigDictionary = Record<number, UnknownRecord>;
@@ -39,6 +38,9 @@ export interface CardConfigSource {
   findSpellIdsByName(name: string): number[];
   /** 自动任务用的任务 id、武将灯系列与物品名；配置未就绪时返回 null。 */
   getAutoTaskData(): AutoTaskConfigData | null;
+  /** 百胜战功/官阶专精静态任务；独立解析失败不影响卡牌字典。 */
+  onAutoBotTaskReady?(listener: () => void): () => void;
+  getAutoBotTaskData?(mode: AutoBotTaskMode): AutoBotTaskConfig | null;
   /** 斗地主/单骑无双商店货币四位 ID；配置未就绪时返回 null。 */
   getDdzShopCurrencyGoodsId(): number | null;
   /** 祈福兑换记录还原累计同心结所需的原始兑换表。 */
@@ -58,6 +60,8 @@ export interface CardConfigSource {
 }
 
 interface ZipFile { async(type: 'arraybuffer'): Promise<ArrayBuffer> }
+type AutoBotTaskMode = 'directed' | 'officer';
+type TaskReader = (mode: AutoBotTaskMode, notify: () => void) => AutoBotTaskConfig | null;
 interface ZipArchive { file(name: string): ZipFile | null }
 interface GameConfigCodecs {
   loadZip(data: ArrayBuffer): Promise<ZipArchive>;
@@ -83,6 +87,9 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
   let dictionary: CardConfigDictionary | null = null;
   let spellIdsByName = new Map<string, number[]>();
   let autoTaskData: AutoTaskConfigData | null = null;
+  const taskListeners = new Set<() => void>();
+  const notifyTasks = () => { for (const listener of taskListeners) listener(); };
+  let autoBotTaskData: TaskReader | null = null;
   let ddzShopCurrencyGoodsId: number | null = null;
   let blessExchangeRaw: unknown = null;
   let shanhetuMapData: ShanhetuMapConfigData | null = null;
@@ -114,6 +121,7 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
         dictionary = result.cards;
         spellIdsByName = result.spellIdsByName;
         autoTaskData = result.autoTaskData;
+        autoBotTaskData = result.autoBotTaskData;
         ddzShopCurrencyGoodsId = result.ddzShopCurrencyGoodsId;
         blessExchangeRaw = result.blessExchangeRaw;
         if (result.autoTaskData) {
@@ -127,6 +135,7 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
         extraAssistData = result.extraAssistData;
         spellExtendRaw = result.spellExtendRaw;
         generalNames = result.generalNames;
+        notifyTasks();
         globalObject.__XIAOCHAO_OFFICIAL_CARD_DICTIONARY__ = result.cards;
         globalObject.__XIAOCHAO_SPELL_NAMES_BY_ID__ = result.spellNamesById;
         globalObject.clearInterval(timer);
@@ -150,6 +159,13 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
     },
     getAutoTaskData() {
       return autoTaskData;
+    },
+    onAutoBotTaskReady(listener) {
+      taskListeners.add(listener);
+      return () => taskListeners.delete(listener);
+    },
+    getAutoBotTaskData(mode) {
+      return autoBotTaskData?.(mode, notifyTasks) ?? null;
     },
     getDdzShopCurrencyGoodsId() {
       return ddzShopCurrencyGoodsId;
@@ -177,6 +193,7 @@ export function installCardConfigSource(globalObject: Window = window): CardConf
     },
     dispose() {
       disposed = true;
+      taskListeners.clear();
       globalObject.clearInterval(timer);
     }
   };
@@ -194,6 +211,7 @@ async function loadCardDictionary(
   spellIdsByName: Map<string, number[]>;
   spellNamesById: Map<number, string>;
   autoTaskData: AutoTaskConfigData | null;
+  autoBotTaskData: TaskReader;
   ddzShopCurrencyGoodsId: number | null;
   blessExchangeRaw: unknown;
   shanhetuMapData: ShanhetuMapConfigData | null;
@@ -247,6 +265,7 @@ async function loadCardDictionary(
     spellIdsByName: buildSpellIdsByName(spells),
     spellNamesById: buildSpellNamesById(spells),
     autoTaskData,
+    autoBotTaskData: createTaskReader(archive, codecs),
     ddzShopCurrencyGoodsId: readDdzShopCurrencyGoodsId(ddzShopRaw),
     blessExchangeRaw,
     shanhetuMapData,
@@ -281,6 +300,27 @@ async function loadAutoTaskData(archive: ZipArchive, codecs: GameConfigCodecs): 
     console.warn('[xiaochao] 自动任务配置解析失败', error);
     return null;
   }
+}
+
+/** 三张表独立于卡牌主表；部分缺失仍保留另一类可用任务。 */
+function createTaskReader(archive: ZipArchive, codecs: GameConfigCodecs): TaskReader {
+  // 按模式首次使用时解码，官阶只关联专精所需的官阶表和任务表。
+  const cache = new Map<AutoBotTaskMode, AutoBotTaskConfig | null>();
+  return (mode, notify) => {
+    if (!cache.has(mode)) {
+      cache.set(mode, null);
+      const read = (name: string) => readConfigFile(archive, codecs, name);
+      const load = mode === 'officer'
+        ? Promise.all([read('h5_officer.sgs'), read('gn_dbs_quest.sgs')])
+          .then(([officer, quests]) => buildAutoBotTaskConfig(null, officer, quests))
+        : read('gn_gs_ahievement.sgs').then((raw) => buildAutoBotTaskConfig(raw, null, null));
+      void load.then((data) => cache.set(mode, data)).catch((error) => {
+        console.warn('[xiaochao] 挂机任务配置读取失败', mode, error);
+        cache.set(mode, { achievements: [], officerTasks: [] });
+      }).then(() => { if (mode === 'officer') notify(); });
+    }
+    return cache.get(mode) ?? null;
+  };
 }
 
 /** 山河 Rplot 需要技能名 / 牌名；与卡牌字典同源解析。 */

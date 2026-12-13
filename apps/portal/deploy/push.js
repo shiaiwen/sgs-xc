@@ -43,9 +43,10 @@ run("ssh", withSshOpts([
   `sudo mkdir -p ${remote} && sudo chown -R "$(whoami):$(whoami)" ${remote} && rm -rf ${remoteIncoming} && mkdir -p ${remoteIncoming}`,
 ]));
 run("scp", withSshOpts(["-r", "dist", `${target}:${remoteIncoming}/`]));
+// 安装包在 dist/downloads，由发版单独上传。整站替换时先挪走再放回，避免把线上安装包清掉。
 run("ssh", withSshOpts([
   target,
-  `rm -rf ${remote}/dist && mv ${remoteIncoming}/dist ${remote}/dist && rmdir ${remoteIncoming} 2>/dev/null || true`,
+  `if [ -d ${remote}/dist/downloads ]; then rm -rf ${remoteIncoming}/dist/downloads; mv ${remote}/dist/downloads ${remoteIncoming}/dist/downloads; fi && rm -rf ${remote}/dist && mv ${remoteIncoming}/dist ${remote}/dist && rmdir ${remoteIncoming} 2>/dev/null || true`,
 ]));
 
 console.log(`已同步到 ${target}:${remote}/dist`);

@@ -33,7 +33,7 @@ const helpText = `生成 content/releases/<版本号>.md
   --bump <级别>        不写版本时怎么递增：patch、minor、major。默认 patch
   --date <时间>        发布时间，YYYY-MM-DD HH:mm，也可以只写 YYYY-MM-DD。不写则用上海当前时间
   --today              明确使用上海当前时间，精确到分钟
-  --title <标题>       不写则是「小抄」加版本号
+  --title <标题>       不写则是小抄加版本号
   --note <条目>        本次更新，可重复，一次一条
   --recent <条目>      近期更新，可重复。一条都不写则不生成这一节
   --force              覆盖同名文件

@@ -77,16 +77,21 @@ export interface XiaochaoConfig {
   'autoTask.skipFreeTreasureFlip': boolean;
   /** true 时不扫客户端任务表、不按文案领无入口隐藏任务，只认配置表任务号。 */
   'autoTask.skipHiddenRewards': boolean;
+  'playAssist.cancelWuxie': boolean;
   'shanhetu.mapEnabled': boolean;
-  'shanhetu.hideStory': boolean;
-  'shanhetu.autoCancelWuxie': boolean;
   'assist.sunquanEnabled': boolean;
   'assist.peixiuEnabled': boolean;
   'assist.xushaoEnabled': boolean;
-  'assist.autoBotEnabled': boolean;
   'assist.autoHGEnabled': boolean;
   'assist.baiShengEnabled': boolean;
-  'assist.autoBotTavernTarget': 'none' | 'dailyGame' | 'dailyWin' | 'weeklyWin';
+  /** 挂机总开关与互斥模式。 */
+  'autoBot.enabled': boolean;
+  'autoBot.mode': 'normal' | 'wins' | 'huangGai';
+  'autoBot.winMode': 'random' | 'directed' | 'officer';
+  'autoBot.targetMinutes': number | null;
+  'autoBot.huangGaiSpeed': 'fast' | 'slow';
+  /** 按账号保存当天胜利对局秒数；跨日自动清零。 */
+  'autoBot.dailyProgress': { day: string; winSeconds: number } | null;
   /** 周年庆每日互绑；仅值为 true 时执行。 */
   'anniversaryAssist.enabled': boolean | 'leaving';
   /** 为 false 时不拉远程版本；油猴为 true 时检测到新版会自动打开脚本安装页。 */
@@ -268,26 +273,47 @@ export const CONFIG_SCHEMA: {
   'autoTask.skipFreeBless': booleanDefinition(true),
   'autoTask.skipFreeTreasureFlip': booleanDefinition(true),
   'autoTask.skipHiddenRewards': booleanDefinition(true),
+  // —— 出牌辅助 ——
+  'playAssist.cancelWuxie': booleanDefinition(false),
   // —— 山河图（旧键名 rogue.*，存储层会改名迁移）——
   'shanhetu.mapEnabled': booleanDefinition(true, 'ROGUE_CITY_SWITCH'),
-  'shanhetu.hideStory': booleanDefinition(false, 'ROGUE_STORY_SWITCH'),
-  'shanhetu.autoCancelWuxie': booleanDefinition(false),
   // —— 技能 / 挂机辅助 ——
   'assist.sunquanEnabled': booleanDefinition(false),
   'assist.peixiuEnabled': booleanDefinition(false),
   'assist.xushaoEnabled': booleanDefinition(false),
-  'assist.autoBotEnabled': booleanDefinition(false),
-  'assist.autoHGEnabled': booleanDefinition(false),
-  'assist.baiShengEnabled': booleanDefinition(false),
-  'assist.autoBotTavernTarget': {
-    defaultValue: 'none',
-    previousStorageKey: 'XC_AUTO_BOT_TAVERN_TARGET',
+  'autoBot.enabled': booleanDefinition(false),
+  'autoBot.dailyProgress': {
+    defaultValue: null,
     parse(value) {
-      return value === 'none' || value === 'dailyGame' || value === 'dailyWin' || value === 'weeklyWin'
-        ? value
-        : undefined;
+      if (value === null) return null;
+      if (!value || typeof value !== 'object') return undefined;
+      const progress = value as Record<string, unknown>;
+      if (typeof progress.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(progress.day)) return undefined;
+      if (typeof progress.winSeconds !== 'number' || !Number.isSafeInteger(progress.winSeconds) || progress.winSeconds < 0) return undefined;
+      return { day: progress.day, winSeconds: progress.winSeconds };
     }
   },
+  'autoBot.mode': {
+    defaultValue: 'normal',
+    parse: (value) => value === 'normal' || value === 'wins' || value === 'huangGai' ? value : undefined
+  },
+  'autoBot.winMode': {
+    defaultValue: 'random',
+    parse: (value) => value === 'random' || value === 'directed' || value === 'officer' ? value : undefined
+  },
+  'autoBot.targetMinutes': {
+    defaultValue: null,
+    parse(value) {
+      if (value === null) return null;
+      return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    }
+  },
+  'autoBot.huangGaiSpeed': {
+    defaultValue: 'fast',
+    parse: (value) => value === 'fast' || value === 'slow' ? value : undefined
+  },
+  'assist.autoHGEnabled': booleanDefinition(false),
+  'assist.baiShengEnabled': booleanDefinition(false),
   'anniversaryAssist.enabled': {
     defaultValue: false,
     parse(value) {

@@ -3,11 +3,10 @@
  */
 
 import type { LayaObjectLocator } from '../../adapters/laya-object-locator.ts';
-import type { XiaochaoConfig } from '../../config/config-schema.ts';
 
 type UnknownRecord = Record<string, unknown>;
 
-export type AutoBotTavernTarget = XiaochaoConfig['assist.autoBotTavernTarget'];
+export type AutoBotTavernTarget = 'none' | 'dailyGame' | 'dailyWin' | 'weeklyWin';
 
 export const AUTO_BOT_TAVERN_OPTIONS = {
   none: { taskId: 0, label: '无目标', targetSeconds: 0 },
@@ -26,16 +25,103 @@ export interface TavernProgress {
   available: boolean;
 }
 
+/** 这些协议会更新任务数据；只有命中酒馆任务编号才视为“今天的新数据”。 */
+const TASK_DATA_MESSAGE_NAMES = new Set([
+  'SmsgUpdateTaskProgressToClient',
+  'SmsgUpdateTaskListToClient',
+  'SmsgClientGetUserTaskDateResponse',
+  'decodeUserQuestInfoRep'
+]);
+
+export function isTaskDataMessage(className: string): boolean {
+  return TASK_DATA_MESSAGE_NAMES.has(className);
+}
+
+const TASK_ID_KEYS = [
+  'TaskID', 'TaskId', 'taskId', 'task_id', 'Taskid', 'taskid',
+  'UTaskID', 'UTaskId', 'uTaskID', 'uTaskId', 'utaskid',
+  'QuestID', 'QuestId', 'questId', 'quest_id', 'questid'
+] as const;
+
+const TASK_LIST_KEYS = [
+  'TaskItems', 'taskItems', 'TaskDataItems', 'taskDataItems', 'task_list', 'taskList', 'Tasks', 'tasks', 'info'
+] as const;
+
 function asRecord(value: unknown): UnknownRecord | null {
   return value && typeof value === 'object' ? value as UnknownRecord : null;
 }
 
-/** 把配置值收成酒馆目标，无法识别时当作未设置。 */
-export function parseTavernTarget(value: unknown): AutoBotTavernTarget {
-  if (value === 'dailyGame' || value === 'dailyWin' || value === 'weeklyWin' || value === 'none') {
-    return value;
+function taskIdOf(value: unknown): number {
+  const id = Number(value);
+  return Number.isFinite(id) && id > 0 ? Math.floor(id) : 0;
+}
+
+/** 在已知字段里收任务编号，避免为了判断刷新日而遍历整棵协议树。 */
+function collectTaskIds(record: UnknownRecord, ids: Set<number>, depth = 0): void {
+  if (depth > 2) return;
+  for (const key of TASK_ID_KEYS) {
+    const id = taskIdOf(record[key]);
+    if (id) ids.add(id);
   }
-  return 'none';
+  for (const key of TASK_LIST_KEYS) {
+    const list = record[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item && typeof item === 'object') {
+        const nested = asRecord(item);
+        if (nested) collectTaskIds(nested, ids, depth + 1);
+      } else {
+        const id = taskIdOf(item);
+        if (id) ids.add(id);
+      }
+    }
+  }
+}
+
+/** 协议字段可能在顶层，也可能在 msg/data/ProtoObj 等包装层。 */
+function messageBodies(payload: UnknownRecord): UnknownRecord[] {
+  const bodies: UnknownRecord[] = [payload];
+  const message = asRecord(payload.msg) ?? asRecord(payload.Msg);
+  const data = asRecord(payload.Data) ?? asRecord(payload.data)
+    ?? asRecord(message?.Data) ?? asRecord(message?.data);
+  const candidates = [
+    message,
+    data,
+    asRecord(payload.Protocol),
+    asRecord(payload.protocol),
+    asRecord(payload.ProtoObj),
+    asRecord(payload.protoObj),
+    asRecord(data?.Protocol),
+    asRecord(data?.protocol),
+    asRecord(data?.ProtoObj),
+    asRecord(data?.protoObj),
+    asRecord(message?.Protocol),
+    asRecord(message?.protocol),
+    asRecord(message?.ProtoObj),
+    asRecord(message?.protoObj)
+  ];
+  for (const candidate of candidates) {
+    if (candidate && !bodies.includes(candidate)) bodies.push(candidate);
+  }
+  return bodies;
+}
+
+/**
+ * 这条任务协议是否携带指定酒馆任务的数据。
+ * 跨天后任务管理器可能还缓存昨天的完成状态，不能只凭“收到过任务消息”就信任它。
+ * 当前进度只读每日胜利任务，所以判断刷新日时必须传它的任务号，不能被每日游戏/每周任务带偏。
+ */
+export function isTavernTaskMessage(
+  payload: unknown,
+  className: string,
+  taskIds: readonly number[] = AUTO_BOT_TAVERN_TASK_IDS
+): boolean {
+  if (!TASK_DATA_MESSAGE_NAMES.has(className)) return false;
+  const record = asRecord(payload);
+  if (!record) return false;
+  const ids = new Set<number>();
+  for (const body of messageBodies(record)) collectTaskIds(body, ids);
+  return taskIds.some((id) => ids.has(id));
 }
 
 /** 把秒数格式化成分秒文案。 */
@@ -111,12 +197,4 @@ export function readTavernProgress(
     completed,
     available: true
   };
-}
-
-/** 把酒馆进度收成设置页上的一行状态。 */
-export function tavernStatusText(progress: TavernProgress | null, target: AutoBotTavernTarget): string {
-  if (target === 'none') return '未设置';
-  if (!progress || !progress.available) return '等待酒馆任务数据';
-  if (progress.completed) return `${AUTO_BOT_TAVERN_OPTIONS[target].label}已完成`;
-  return `进度：${formatTavernSeconds(progress.current)}`;
 }

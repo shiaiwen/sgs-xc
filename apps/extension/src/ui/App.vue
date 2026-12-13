@@ -25,6 +25,8 @@ import AutoTaskSettingsSection from './settings/AutoTaskSettingsSection.vue';
 import AnniversaryAssistSettingsSection from './settings/AnniversaryAssistSettingsSection.vue';
 import ShanhetuSettingsSection from './settings/ShanhetuSettingsSection.vue';
 import GameAssistSettingsSection from './settings/GameAssistSettingsSection.vue';
+import AutoBotSettingsSection from './settings/AutoBotSettingsSection.vue';
+import PlayAssistSettingsSection from './settings/PlayAssistSettingsSection.vue';
 // @ts-expect-error Vue 单文件由项目运行时提供。
 import VersionNoticeSection from './settings/VersionNoticeSection.vue';
 import AuthorTipPortalEntry from './settings/AuthorTipPortalEntry.vue';
@@ -142,6 +144,9 @@ let stopResizing: (() => void) | undefined;
 let dockSidebarRevealed = false;
 let toggleCollapsedLocked = false;
 let collapseUnlockTimer: ReturnType<typeof setTimeout> | undefined;
+/** 拖拽刚结束时的 performance.now()，用于抑制拖拽松手后的 click 误触发折叠。 */
+let lastHeaderDragEndAt = 0;
+const HEADER_CLICK_AFTER_DRAG_MS = 250;
 
 onMounted(() => {
   const shell = panelElement.value;
@@ -180,6 +185,12 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', keepPanelInsideViewport);
   restoreFullGameArea();
 });
+
+function handleHeaderClick(): void {
+  // 拖拽松手后会合成 click（header 捕获了指针），此时不应折叠/展开。
+  if (performance.now() - lastHeaderDragEndAt < HEADER_CLICK_AFTER_DRAG_MS) return;
+  toggleCollapsed();
+}
 
 function toggleCollapsed(): void {
   if (toggleCollapsedLocked) return;
@@ -317,18 +328,15 @@ function handleDragStart(event: PointerEvent): void {
     latestMoveEvent = moveEvent;
     if (!animationFrameId) animationFrameId = window.requestAnimationFrame(renderMove);
   };
-  const handleUp = (upEvent: PointerEvent) => {
+  const handleUp = () => {
     if (animationFrameId) {
       window.cancelAnimationFrame(animationFrameId);
       renderMove();
     }
     if (!dragStarted) {
-      if (panel.isCollapsed.value) {
-        const target = upEvent.target as HTMLElement | null;
-        if (!target?.closest('.xc-frame-toggle')) toggleCollapsed();
-      }
       return stopDragging?.();
     }
+    lastHeaderDragEndAt = performance.now();
     const bounds = shell.getBoundingClientRect();
     if (shouldSnapToRight(bounds.right, window.innerWidth)) {
       const margin = FLOATING_PANEL_SAFE_MARGIN_PX;
@@ -350,7 +358,10 @@ function handleDragStart(event: PointerEvent): void {
     stopDragging = undefined;
   };
   const handleInterruptedDrag = () => {
-    if (dragStarted) persistFloatingPosition(shell);
+    if (dragStarted) {
+      lastHeaderDragEndAt = performance.now();
+      persistFloatingPosition(shell);
+    }
     stopDragging?.();
   };
   window.addEventListener('pointermove', handleMove);
@@ -731,6 +742,7 @@ function handleResizeStart(event: PointerEvent): void {
     <PanelHeader
       :collapsed="isCollapsed"
       @toggle="toggleCollapsed"
+      @header-click="handleHeaderClick"
       :docked-right="isDockedRight"
       @toggle-dock="toggleRightDock"
       @drag-start="handleDragStart"
@@ -748,6 +760,9 @@ function handleResizeStart(event: PointerEvent): void {
     />
     <main
       v-show="!isCollapsed && panel.activeTabId.value === 'cards'"
+      id="xiaochao-main-panel-cards"
+      role="tabpanel"
+      aria-labelledby="xiaochao-main-tab-cards"
       class="xiaochao-panel__content xiaochao-cards-pane"
     >
       <SkillAssistSection
@@ -770,10 +785,14 @@ function handleResizeStart(event: PointerEvent): void {
         <BlockSettingsSection :config-store="configStore" />
         <SkinBackgroundSettingsSection :config-store="configStore" />
         <AutoTaskSettingsSection :config-store="configStore" />
+        <PlayAssistSettingsSection :config-store="configStore" />
       </div>
     </main>
     <main
       v-show="!isCollapsed && panel.activeTabId.value === 'others'"
+      id="xiaochao-main-panel-others"
+      role="tabpanel"
+      aria-labelledby="xiaochao-main-tab-others"
       class="xiaochao-panel__content xiaochao-others-entry"
     >
       <ShanhetuSettingsSection
@@ -782,6 +801,7 @@ function handleResizeStart(event: PointerEvent): void {
         :get-shop-preview="() => shanhetuController?.getShopPreview() ?? []"
         :subscribe-shop-preview="(listener) => shanhetuController?.subscribeShopPreview(listener) ?? (() => {})"
       />
+      <AutoBotSettingsSection :config-store="configStore" />
       <div class="xiaochao-others-entry__stack" aria-label="工具栏">
         <SecKillSection
           v-if="secKillController"
@@ -821,16 +841,18 @@ function handleResizeStart(event: PointerEvent): void {
             </button>
           </div>
         </div>
-        <button
-          type="button"
-          class="xiaochao-block-entry xiaochao-block-entry--danger xiaochao-others-entry__reset"
-          data-tooltip="清除小抄配置和授权缓存"
-          @click="isResetDialogOpen = true"
-        >
-          <span>重置小抄</span>
-        </button>
-        <GameAccountIdEntry />
-        <AuthorTipPortalEntry :platform="platform" />
+        <div class="xiaochao-others-entry__footer" aria-label="账号与其他操作">
+          <GameAccountIdEntry />
+          <button
+            type="button"
+            class="xiaochao-block-entry xiaochao-block-entry--danger xiaochao-others-entry__reset"
+            data-tooltip="清除小抄配置和授权缓存"
+            @click="isResetDialogOpen = true"
+          >
+            <span>重置小抄</span>
+          </button>
+          <AuthorTipPortalEntry :platform="platform" />
+        </div>
       </div>
     </main>
     <main

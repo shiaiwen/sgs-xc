@@ -20,6 +20,8 @@ const FRIEND_HAND_REVEAL_MESSAGE_NAME = 'ClientHappyGetFriendHandcardRep';
 const OPT_TARGET_MESSAGE_NAME = 'GsCRoleOptTargetNtf';
 const TEMPORARY_CARD_REORDER_MESSAGE_NAME = 'CGsRoleSpellOptRep';
 const PLAYER_DIED_MESSAGE_NAME = 'SmsgGamePlayerDead';
+const PLAYER_FLAG_MESSAGE_NAMES = new Set(['MsgPlayerFlagChange', 'MSG_PLAYER_FLAG_CHANGE_PB']);
+const AI_HELP_MESSAGE_NAMES = new Set(['SGS_AI_AIHELP_TO_CLIENT_PACK', 'CLIENT_AI_HELP_REP_PB']);
 const SPELL_TARGET_MESSAGE_NAME = 'PubGsCUseSpell';
 const ROLE_DATA_MESSAGE_NAME = 'GsCUpdateRoleDataExNtf';
 const TRIGGER_SPELL_MESSAGE_NAME = 'GsCTriggerSpellNew';
@@ -85,6 +87,15 @@ export function translateGameMessages(
   }
   if (GAME_OVER_MESSAGE_NAMES.has(className)) return [{ type: 'game-ended' }];
   const payload = protocolBody(rawPayload);
+  // 小杀回包不需要座位字段；收到后立即让自动挂机重读 CurStepHelpData。
+  if (AI_HELP_MESSAGE_NAMES.has(className)) return [{ type: 'ai-help-received' }];
+  if (PLAYER_FLAG_MESSAGE_NAMES.has(className)) {
+    const flagSeatId = readSeatId(payload, SEAT_ID_KEYS);
+    const flag = readNonNegativeInteger(payload, ['Flag', 'flag']);
+    return flagSeatId === null || flag === null
+      ? []
+      : [{ type: 'player-flag-changed', seatId: flagSeatId, flag }];
+  }
   if (className === 'GsCUpdateHpNtf') {
     const hpEvent = translateHpUpdate(payload);
     const damageEvent = translateSpellDamage(payload);
@@ -247,7 +258,7 @@ function translateSpellData(payload: UnknownRecord): GameEvent | null {
   return { type: 'spell-data-updated', seatId, dataId, datas: datas.map(Number) };
 }
 
-/** 触发技询问/发动 → trigger-spell。 */
+/** 触发技询问/发动 → trigger-spell，并带上无懈判断需要的锦囊上下文。 */
 function translateTriggerSpell(payload: UnknownRecord): GameEvent | null {
   const seatId = readSeatId(payload, ['TriggerSeatId', 'TriggerSeatID', 'triggerSeatId', 'triggerSeatID']);
   const data = payload.TriggerSpellData ?? payload.triggerSpellData;
@@ -259,7 +270,39 @@ function translateTriggerSpell(payload: UnknownRecord): GameEvent | null {
     })
     .filter((spellId): spellId is number => spellId !== null && spellId > 0);
   for (const spellId of spellIds) noteBottomDrawSeat(seatId, spellId);
-  return spellIds.length ? { type: 'spell-triggered', seatId, spellIds } : null;
+
+  // 参考 l6：FirstTriggerParam 或 TriggerSpellData[0] 里带 SrcSpellID/Targets/Datas。
+  const first = payload.FirstTriggerParam ?? payload.firstTriggerParam
+    ?? (data[0] && typeof data[0] === 'object' ? data[0] : null);
+  const trigger = first && typeof first === 'object' ? first as UnknownRecord : null;
+  const sourceSpellId = readNonNegativeInteger(payload, [
+    'SrcSpellID', 'SrcSpellId', 'srcSpellID', 'srcSpellId'
+  ]) ?? readNonNegativeInteger(trigger ?? {}, ['SpellId', 'SpellID', 'spellId', 'spellID']) ?? 0;
+  const sourceSeatId = readNonNegativeInteger(trigger ?? {}, ['SeatId', 'SeatID', 'seatId', 'seatID']) ?? seatId;
+  const targets = Array.isArray(trigger?.Targets)
+    ? (trigger.Targets as unknown[])
+      .map((value) => nonNegativeInteger(value))
+      .filter((value): value is number => value !== null && value < 0xff)
+    : [];
+  const datas = payload.Datas ?? payload.datas;
+  const nullificationCount = Array.isArray(datas) && datas.length ? Number(datas[0]) || 0 : 0;
+  const srcSpell = asRecord(payload.SrcSpell) ?? asRecord(trigger?.SrcSpell);
+  const singleTarget = Number(srcSpell?.TargetCountMax) === 1;
+  const hasContext = trigger !== null || Array.isArray(datas);
+  const triggerContext = hasContext ? {
+    sourceSpellId: sourceSpellId > 0 ? sourceSpellId : 0,
+    sourceSeatId,
+    targets,
+    nullificationCount,
+    singleTarget
+  } : undefined;
+  if (!spellIds.length) return null;
+  return {
+    type: 'spell-triggered',
+    seatId,
+    spellIds,
+    ...(triggerContext ? { triggerContext } : {})
+  };
 }
 
 /**

@@ -22,6 +22,10 @@ export type GameEvent =
   | { type: 'deck-shuffled' }
   /** MsgHeartAliveRep。自动领取用它判断是否跨天。 */
   | { type: 'heart-alive' }
+  /** 服务端小杀推荐回包；只作为立即重读 CurStepHelpData 的触发，不解析推荐内容。 */
+  | { type: 'ai-help-received' }
+  /** 座位在线/托管标记变化；用于即时确认脚本请求的原生托管。 */
+  | { type: 'player-flag-changed'; seatId: number; flag: number }
   | { type: 'spell-damage-resolved'; seatId: number; spellId: number; damage: number }
   | {
     /** GsCUpdateHpNtf：当前体力或仅体力上限变化。 */
@@ -83,6 +87,14 @@ export type GameEvent =
     type: 'spell-triggered';
     seatId: number;
     spellIds: number[];
+    /** 锦囊触发上下文，供自动挂机判断无懈可击是否真的需要。 */
+    triggerContext?: {
+      sourceSpellId: number;
+      sourceSeatId: number;
+      targets: number[];
+      nullificationCount: number;
+      singleTarget: boolean;
+    };
   }
   | {
     type: 'hand-cards-revealed';
@@ -227,7 +239,9 @@ function eventLabel(type: string): string {
 
 function normalizeGameEvent(event: GameEvent): Readonly<GameEvent> | null {
   if (!event || typeof event.type !== 'string') return null;
-  if (event.type === 'heart-alive') return Object.freeze({ type: 'heart-alive' });
+  if (event.type === 'heart-alive' || event.type === 'ai-help-received') {
+    return Object.freeze({ type: event.type });
+  }
   if (event.type === 'game-started' || event.type === 'game-ended'
     || event.type === 'game-reconnected' || event.type === 'deck-shuffled') {
     return Object.freeze({
@@ -394,6 +408,11 @@ function normalizeGameEvent(event: GameEvent): Readonly<GameEvent> | null {
   }
   const seatId = normalizeSeatId(event.seatId);
   if (seatId === null) return null;
+  if (event.type === 'player-flag-changed') {
+    const flag = normalizeNonNegativeInteger(event.flag);
+    if (flag === null) return null;
+    return Object.freeze({ type: event.type, seatId, flag });
+  }
   if (event.type === 'turn-started') {
     return Object.freeze({
       type: event.type,
@@ -453,7 +472,22 @@ function normalizeGameEvent(event: GameEvent): Readonly<GameEvent> | null {
   if (event.type === 'spell-triggered') {
     const spellIds = [...new Set(event.spellIds.map(normalizePositiveInteger).filter(isNumber))];
     if (!spellIds.length) return null;
-    return Object.freeze({ type: event.type, seatId, spellIds: Object.freeze(spellIds) }) as Readonly<GameEvent>;
+    const triggerContext = event.triggerContext
+      ? Object.freeze({
+        sourceSpellId: normalizeNonNegativeInteger(event.triggerContext.sourceSpellId) ?? 0,
+        sourceSeatId: normalizeSeatId(event.triggerContext.sourceSeatId) ?? seatId,
+        targets: Object.freeze(event.triggerContext.targets
+          .map(normalizeSeatId).filter(isNumber)),
+        nullificationCount: normalizeNonNegativeInteger(event.triggerContext.nullificationCount) ?? 0,
+        singleTarget: event.triggerContext.singleTarget === true
+      })
+      : undefined;
+    return Object.freeze({
+      type: event.type,
+      seatId,
+      spellIds: Object.freeze(spellIds),
+      ...(triggerContext ? { triggerContext } : {})
+    }) as Readonly<GameEvent>;
   }
   return null;
 }

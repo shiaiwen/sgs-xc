@@ -34,7 +34,6 @@ import {
   findWallPaperTopMenu,
   findSceneTopMenu,
   hasVisibleWallPaperShirtEntry,
-  resolveHallScene,
   topMenuCanOpenWallPaperMenu,
   resolveWallPaperTabGroup,
   skinTrace,
@@ -138,6 +137,9 @@ export function installOfficialBackgroundController(
   let syncCoalescing = false;
   let wallPaperHooksEnabled = false;
   const patchedTopMenus = new WeakSet<object>();
+  /** 主题列表被搬进滚动层后的还原。关掉皮肤做背景且官方背景也关时要先还回去，否则格子不在原来的点击层上。 */
+  const themeLayoutCleanups: Array<() => void> = [];
+  let themeLayoutReleased = false;
   const silentMenuCreated = new WeakSet<object>();
   const wallPaperMenuRefreshHooked = new WeakSet<object>();
   const wallPaperMenuInitHooked = new WeakSet<object>();
@@ -394,6 +396,9 @@ export function installOfficialBackgroundController(
       const listenerOwner = {};
       const onSelect = (id: unknown) => {
         const saved = saveChoice(id);
+        // 官方背景关闭时只记本地选择，把事件继续交给游戏：牌桌要靠游戏自己的监听换图。
+        // 返回 true 会中断 Laya.EventDispatcher，游戏的 OnNormalWallPaperChange 就不会执行。
+        if (!isOfficialBackgroundOn()) return false;
         if (saved) {
           tasks.later(() => {
             preparedMenus.forEach(paintMenuMarks);
@@ -795,10 +800,10 @@ export function installOfficialBackgroundController(
     prepareAllItems(menu);
   }
 
-  /** 关闭后让面板按游戏原逻辑重建。 */
+  /** 关闭后让扩展处理过的面板按游戏原逻辑重建；没处理过的游戏菜单一律不碰。 */
   function restoreMenu(menu: unknown): void {
     const record = asRecord(menu);
-    if (!record) return;
+    if (!record || record.destroyed === true || !preparedMenus.has(record)) return;
     callMethod(record, 'RefreList');
     if (record.panel || record.livePanel) {
       destroySkinPanel(record);
@@ -831,7 +836,10 @@ export function installOfficialBackgroundController(
     const cleanupThemeLayout = preserveWallPaperThemeExpansion(
       menu, patcher, shouldEnableWallpaperMenuHooks, afterOfficialListLayout, asRecord(globalObject.Laya)
     );
-    if (cleanupThemeLayout) cleanups.push(cleanupThemeLayout);
+    if (cleanupThemeLayout) {
+      themeLayoutCleanups.push(cleanupThemeLayout);
+      cleanups.push(cleanupThemeLayout);
+    }
     // 列表是按整理时的官方背景开关建的，开关变了就按游戏原样重建一次再整理。
     if (preparedMenus.has(menu) && unlockedMenus.has(menu) !== isOfficialBackgroundOn()) restoreMenu(menu);
     if (isOfficialBackgroundOn() && !preparedMenus.has(menu)) unlockMenu(menu);
@@ -1141,6 +1149,10 @@ export function installOfficialBackgroundController(
     // 背景层一出现就接管铺图；旁观退出的切场景通知可能晚于游戏第一次重铺底图。
     if (keepsCustomBackground()) guardBackgroundLayer();
     if (!shouldEnableWallpaperMenuHooks()) {
+      if (!themeLayoutReleased) {
+        themeLayoutReleased = true;
+        themeLayoutCleanups.forEach((cleanup) => cleanup());
+      }
       const topMenu = findTopMenu();
       if (topMenu) {
         if (!isOfficialBackgroundOn()) restoreMenu(topMenu.wallPaperUI);
@@ -1151,6 +1163,7 @@ export function installOfficialBackgroundController(
       }
       return;
     }
+    themeLayoutReleased = false;
     syncWallPaperMenuAttach();
     if (!wallPaperHooksEnabled) return;
     if (!isBackgroundUiScene(locator, globalObject)) return;

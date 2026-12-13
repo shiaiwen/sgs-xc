@@ -16,7 +16,7 @@ export interface AutoTaskSkipSetting {
 export const AUTO_TASK_ENABLED_KEY = 'autoTask.enabled' satisfies XiaochaoConfigKey;
 
 export const AUTO_TASK_ENABLED_TOOLTIP = '打开后按下面勾选的项自动领取\n'
-  + '也会顺带做砍树、敲鼓、活跃任务、月卡、签到、皮肤册奖励等\n'
+  + '也会顺带做砍树、敲鼓、活跃任务、月卡、签到、皮肤册、山河行牒奖励等\n'
   + '自动化操作存在账号风险，请自行斟酌';
 
 /** 配置为 true 表示跳过；设置页勾选表示要领，读写时取反。 */
@@ -49,7 +49,7 @@ export const AUTO_TASK_SKIP_SETTINGS: readonly AutoTaskSkipSetting[] = [
   {
     key: 'autoTask.skipHiddenRewards',
     label: '隐藏奖励',
-    tooltip: '小抄老用户可忽略此项。开启后会自动领取隐藏任务奖励，含招募令、三国秀等道具。超级兵号不建议开启。'
+    tooltip: '不勾也会领界面上能点的奖励、拥有武将送的经典三国秀，以及当天任务配置里的招募令。勾选后还会领没写进当天配置的隐藏招募令。超级兵号不建议开启。'
   }
 ];
 

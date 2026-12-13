@@ -12,7 +12,7 @@ import { CONFIG_ACCOUNT_SYNC_EVENT, type XiaochaoConfigStore } from '../../confi
 import type { GameEventBus } from '../../runtime/game-event-bus.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { everyInterval } from '../../runtime/shared-ticker.ts';
-import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
+import { readUserDataSelf, resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import {
   accountScopedStorageKey,
   accountStorageKey,
@@ -29,6 +29,7 @@ import {
 import { mountAutoTaskProbe, probeAutoTaskRuntime } from './auto-task-probe.ts';
 import type { TaskRuleContext } from './auto-task-rules.ts';
 import { createAutoTaskWindows } from './auto-task-windows.ts';
+import { createAutoTaskCurrencyHook } from './auto-task-currency-hook.ts';
 
 export type AutoTaskReason = 'login' | 'gameEnd' | 'postGame' | 'switch' | 'tavern' | 'heartbeat' | 'auto' | 'timer';
 
@@ -144,6 +145,14 @@ export function installAutoTaskController(
     account: () => resolveGameAccountId(globalObject, locator),
     configData: () => options.cardConfigSource?.getAutoTaskData() ?? null
   });
+
+  const currencyHook = createAutoTaskCurrencyHook({
+    readSelf: () => readUserDataSelf(globalObject),
+    enabled: () => configStore.get(AUTO_TASK_ENABLED_KEY),
+    later: (callback, delay) => tasks.later(callback, delay),
+    claim: () => runner.claimCurrencyRewards()
+  });
+  unsubscribes.push(() => currencyHook.dispose());
 
   try {
     mountAutoTaskProbe(globalObject as Window, () => probeAutoTaskRuntime(
@@ -358,6 +367,7 @@ export function installAutoTaskController(
   }
 
   function watchAccount(): void {
+    currencyHook.refresh();
     // noteAccountArrival 内部已处理「账号还没取到」的情况；这里不再额外做背景场景判断，
     // 否则每 1s 都跑一次 resolveHallScene 的显示树兜底。
     noteAccountArrival();
@@ -426,6 +436,7 @@ export function installAutoTaskController(
       return () => listeners.delete(listener);
     },
     dispose() {
+      runner.dispose();
       unsubscribes.forEach((unsubscribe) => unsubscribe());
       unsubscribes.length = 0;
       listeners.clear();

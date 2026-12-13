@@ -35,13 +35,42 @@ function hasAccountId(record: UnknownRecord | null): boolean {
   return isValidGameAccountId(record?.clientId ?? record?.ClientId ?? record?.ClientID);
 }
 
-let cachedUserDataClass: UnknownRecord | null = null;
+const userDataClasses = new WeakMap<LayaRuntimeWindow, UnknownRecord>();
+
+function readRoomSelf(globalObject: LayaRuntimeWindow, locator: LayaObjectLocator): UnknownRecord | null {
+  const seats = asRecord(locator.scene()?.seatListView)?.seatList;
+  if (!Array.isArray(seats)) return null;
+  let clientId = 0;
+  const players: UnknownRecord[] = [];
+  for (const raw of seats) {
+    try {
+      const seat = asRecord(raw);
+      const show = asRecord(seat?.userShow);
+      const id = Number(show?.SelfClientId);
+      if (Number.isSafeInteger(id) && id > 0) clientId = id;
+      const info = asRecord(seat?.WaitInfo) ?? asRecord(seat?.waitInfo);
+      if (info) players.push(info);
+      for (const data of [seat?.userData, show?.userData, info?.SeatPlayerInfo]) {
+        const ctor = asRecord(asRecord(data)?.constructor);
+        const self = asRecord(ctor?.Self);
+        if (ctor && self && hasAccountId(self) && ('Nickname' in self || 'NickNameForLocal' in self)) {
+          userDataClasses.set(globalObject, ctor);
+          return self;
+        }
+      }
+    } catch { continue; }
+  }
+  if (!clientId) return null;
+  const mine = players.find(info => Number(info.ClientId ?? info.clientId) === clientId);
+  return { ClientId: clientId, Nickname: mine?.NickName ?? mine?.Nickname };
+}
 
 /**
  * 账号数据类不再注册到类表后，从开窗事件的监听者身上找：大厅组件会把自己的账号数据挂在字段上，
  * 这份数据的类上有静态 Self。
  */
 function readUserDataSelfFromListeners(globalObject: LayaRuntimeWindow): UnknownRecord | null {
+  const cachedUserDataClass = userDataClasses.get(globalObject);
   // 换号登录后类上的 Self 会换成新账号，所以只缓存类，每次重新读 Self。
   if (cachedUserDataClass) {
     try {
@@ -77,7 +106,7 @@ function readUserDataSelfFromListeners(globalObject: LayaRuntimeWindow): Unknown
         }
         // 别的单例类也可能带静态 Self，要同时有账号编号和昵称才算账号数据。
         if (hasAccountId(self) && self && ('Nickname' in self || 'nickname' in self)) {
-          cachedUserDataClass = ctor;
+          userDataClasses.set(globalObject, ctor);
           return self;
         }
       }
@@ -92,12 +121,21 @@ function readUserDataSelfFromListeners(globalObject: LayaRuntimeWindow): Unknown
  */
 export function readUserDataSelf(
   globalObject: LayaRuntimeWindow,
-  options: ReadUserDataSelfOptions = {}
+  options: ReadUserDataSelfOptions = {},
+  locator?: LayaObjectLocator
 ): UnknownRecord | null {
-  const direct = readUserDataClassSelf(globalObject);
-  if (direct) return direct;
-  const fromListeners = readUserDataSelfFromListeners(globalObject);
-  if (fromListeners) return fromListeners;
+  try {
+    const direct = readUserDataClassSelf(globalObject);
+    if (direct) return direct;
+  } catch {}
+  try {
+    const fromListeners = readUserDataSelfFromListeners(globalObject);
+    if (fromListeners) return fromListeners;
+  } catch {}
+  try {
+    const room = readRoomSelf(globalObject, locator ?? createLayaObjectLocator(globalObject));
+    if (room) return room;
+  } catch {}
   if (!options.allowBirthdayWishProbe) return null;
   const classUtils = globalObject.Laya?.ClassUtils as {
     getInstance?: (name: string, args?: unknown) => UnknownRecord | null;
@@ -130,20 +168,84 @@ function readGameUserId(
   userDataSelf: UnknownRecord | null,
   options: ReadUserDataSelfOptions
 ): string {
-  const manager = locator.manager('UserInfoManger');
-  const managerSelf = asRecord(manager?.Self) ?? asRecord(manager?.self);
-  const fromManager = managerSelf?.clientId
-    ?? managerSelf?.ClientId
-    ?? managerSelf?.ClientID
-    ?? manager?.clientId
-    ?? manager?.ClientId
-    ?? manager?.userID
-    ?? manager?.UserID;
-  if (isValidGameAccountId(fromManager)) return String(fromManager).trim();
+  // 各来源单独兜底：某个管理器/场景对象在切换场景时读失败，不能连带整条账号解析返回 default。
+  try {
+    const manager = locator.manager('UserInfoManger');
+    const managerSelf = asRecord(manager?.Self) ?? asRecord(manager?.self);
+    const fromManager = managerSelf?.clientId
+      ?? managerSelf?.ClientId
+      ?? managerSelf?.ClientID
+      ?? manager?.clientId
+      ?? manager?.ClientId
+      ?? manager?.myID
+      ?? manager?.MyID
+      ?? manager?.userID
+      ?? manager?.UserID
+      ?? manager?.userid
+      ?? manager?.userId;
+    if (isValidGameAccountId(fromManager)) return String(fromManager).trim();
+  } catch {
+    // 继续用下面的来源。
+  }
 
-  const self = userDataSelf ?? readUserDataSelf(globalObject, options);
-  const value = self?.clientId ?? self?.ClientId ?? self?.ClientID;
-  return isValidGameAccountId(value) ? String(value).trim() : '';
+  // 登录管理器：房间/大厅里 Self 没同步时，这里常有本人编号。
+  try {
+    const login = locator.manager('LoginManager');
+    const fromLogin = login?.myID ?? login?.MyID
+      ?? login?.userID ?? login?.UserID
+      ?? login?.clientId ?? login?.ClientId;
+    if (isValidGameAccountId(fromLogin)) return String(fromLogin).trim();
+  } catch {
+    // 继续用下面的来源。
+  }
+
+  // 牌局/房间上下文常带本人编号；UserData.Self 读不到时用它兜底。
+  try {
+    const context = locator.gameContext() ?? asRecord((globalObject as unknown as UnknownRecord)?.GameContext);
+    const fromContext = context?.myID ?? context?.MyID
+      ?? context?.userID ?? context?.UserID
+      ?? context?.clientId ?? context?.ClientId;
+    if (isValidGameAccountId(fromContext)) return String(fromContext).trim();
+  } catch {
+    // 继续用下面的来源。
+  }
+
+  try {
+    const self = userDataSelf ?? readUserDataSelf(globalObject, options, locator);
+    const value = self?.clientId ?? self?.ClientId ?? self?.ClientID;
+    if (isValidGameAccountId(value)) return String(value).trim();
+  } catch {
+    // 继续用下面的来源。
+  }
+
+  // 房间/牌桌座位上的本人标记和 WaitInfo.playerid/userID 是最后兜底。
+  try {
+    const scene = asRecord(locator.scene());
+    const containers = [
+      asRecord(scene?.seatListView)?.seatList,
+      asRecord(scene?.seatContainer)?.seatUIs,
+      scene?.seatList
+    ];
+    for (const seats of containers) {
+      if (!Array.isArray(seats)) continue;
+      for (const raw of seats) {
+        const seat = asRecord(raw);
+        const info = asRecord(seat?.WaitInfo) ?? asRecord(seat?.waitInfo)
+          ?? asRecord(seat?.PlayerInfo) ?? asRecord(seat?.playerInfo)
+          ?? asRecord(seat?.seat);
+        const isSelf = seat?.isSelf === true || seat?.IsSelf === true
+          || info?.isSelf === true || info?.IsSelf === true;
+        const id = info?.clientId ?? info?.ClientId
+          ?? info?.playerid ?? info?.playerID ?? info?.playerId ?? info?.PlayerId
+          ?? info?.userID ?? info?.UserID ?? info?.userId ?? info?.UserId;
+        if (isSelf && isValidGameAccountId(id)) return String(id).trim();
+      }
+    }
+  } catch {
+    // 场景里没有座位信息时保持未读到。
+  }
+
+  return '';
 }
 
 /** 每个游戏用户编号登录时用的账号。换过的号都留着，换号前没传完的改动还能传给原来那个号。 */

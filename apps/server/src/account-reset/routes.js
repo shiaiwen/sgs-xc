@@ -5,7 +5,7 @@ import { resetAccountConfig } from '../background-config/store.js';
 import { resetAccountSkins } from '../account-skins/store.js';
 
 /**
- * 小抄里点「重置小抄」时清掉这个账号的开关、背景和皮肤选择。
+ * 小抄里点重置小抄时清掉这个账号的开关、背景和皮肤选择。
  * 重置时间用小抄那台设备的时钟，和它记改动时间用的是同一个钟。
  */
 export function createAccountResetRoutes() {

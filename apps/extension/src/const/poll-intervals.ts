@@ -63,5 +63,8 @@ export const AI_PLAYER_SCAN_OUT_OF_GAME_MS = 5000;
 /** 屏蔽跑马灯：反复清掉已经出来的跑马灯。 */
 export const MARQUEE_SWEEP_MS = 500;
 
+/** 禁言房间提示：进房后房间设置可能晚一拍才到，隔一秒看一次。 */
+export const MUTE_ROOM_TIP_SCAN_MS = 1000;
+
 /** 阵营聊天面板。 */
 export const CAMP_CHAT_PANEL_SYNC_MS = 500;

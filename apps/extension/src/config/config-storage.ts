@@ -69,8 +69,9 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
         source['shanhetu.mapEnabled'] = source['rogue.mapEnabled'];
         shouldPersist = true;
       }
-      if (source['rogue.hideStory'] !== undefined && source['shanhetu.hideStory'] === undefined) {
-        source['shanhetu.hideStory'] = source['rogue.hideStory'];
+      // 取消无懈从山河图设置拆到出牌辅助：旧键只在新的取消无懈键缺失时继承。
+      if (source['shanhetu.autoCancelWuxie'] !== undefined && source['playAssist.cancelWuxie'] === undefined) {
+        source['playAssist.cancelWuxie'] = source['shanhetu.autoCancelWuxie'];
         shouldPersist = true;
       }
 

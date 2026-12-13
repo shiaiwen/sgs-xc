@@ -137,14 +137,19 @@ export async function ensureAnniversaryAssistActivityReady(
   return !signal?.aborted && isAnniversaryAssistActivityOpen(manager);
 }
 
+/** 游戏重置时间可能是秒，也可能已经是毫秒。小于毫秒量级才乘 1000，避免再乘一次后超过服务端允许的重置窗口。 */
+function resetTimeMs(reset: number): number {
+  return reset < ANNIVERSARY_TIMESTAMP_MILLISECOND_MIN ? reset * ANNIVERSARY_TIME_SECOND_MS : reset;
+}
+
 /** 必须同时拿到两种计数与下一次重置时间；接收上限缺失或零表示不限。 */
 function progressCounts(manager: UnknownRecord | null): { used: number; boundUsed: number; resetAt: number } | null {
   const used = readDailyBindValue<number>(manager, 'GetDailyBindUsed', ANNIVERSARY_ASSIST_ACT_ID);
   const boundUsed = readDailyBindValue<number>(manager, 'GetDailyBoundUsed', ANNIVERSARY_ASSIST_ACT_ID);
   const reset = readDailyBindValue<number>(manager, 'GetDailyResetTime', ANNIVERSARY_ASSIST_ACT_ID);
   if (!Number.isInteger(used) || used! < 0 || !Number.isInteger(boundUsed) || boundUsed! < 0
-    || typeof reset !== 'number' || !Number.isFinite(reset) || reset * ANNIVERSARY_TIME_SECOND_MS <= Date.now()) return null;
-  return { used: used!, boundUsed: boundUsed!, resetAt: reset * ANNIVERSARY_TIME_SECOND_MS };
+    || typeof reset !== 'number' || !Number.isFinite(reset) || resetTimeMs(reset) <= Date.now()) return null;
+  return { used: used!, boundUsed: boundUsed!, resetAt: resetTimeMs(reset) };
 }
 
 export function readDailyBindProgress(manager: UnknownRecord | null): AnniversaryAssistReadyReport | null {

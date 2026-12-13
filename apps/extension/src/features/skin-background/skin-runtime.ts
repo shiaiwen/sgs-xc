@@ -42,8 +42,9 @@ export function callMethod(target: unknown, name: string, ...args: unknown[]): u
 /** 读取对象原型。 */
 export function prototypeOf(target: unknown): UnknownRecord | null {
   const record = asRecord(target);
-  return asRecord(record ? Object.getPrototypeOf(record) : null)
-    ?? asRecord(asRecord(record?.constructor)?.prototype);
+  // null 就是原型链终点，不能用 constructor.prototype 兜底：
+  // Object.prototype.constructor.prototype 仍是它自己，会让向上查找永不结束。
+  return asRecord(record ? Object.getPrototypeOf(record) : null);
 }
 
 const TRACE_LIMIT = 300;

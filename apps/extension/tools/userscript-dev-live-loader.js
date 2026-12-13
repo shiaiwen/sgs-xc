@@ -2,6 +2,8 @@
 export function startUserscriptDevLoader(env) {
   let installed = '';
   let pending = '';
+  let attempted = '';
+  let injectionError = '';
   let busy = false;
   let sequence = 0;
   const status = { state: 'starting', message: '', checkedAt: 0, appliedAt: 0 };
@@ -14,25 +16,43 @@ export function startUserscriptDevLoader(env) {
   async function check() {
     if (busy) return;
     busy = true;
+    let injecting = false;
     try {
       const source = await env.readSource();
       status.checkedAt = env.now();
       if (!source.includes('==UserScript==') || !source.includes('__XIAOCHAO_STARTUP__')) throw new Error('本地服务未返回完整构建');
-      if (source !== installed) pending = source;
+      // 启动失败后继续轮询新代码，但同一份失败构建不能反复拆装游戏钩子。
+      if (source === attempted && injectionError) throw new Error(injectionError);
+      pending = source !== installed ? source : '';
       if (!pending) {
         const startup = env.page.__XIAOCHAO_STARTUP__;
         if (startup?.state === 'failed') throw new Error(startup.error || '小抄启动失败');
         report('ready', '本地构建已生效');
         return;
       }
-      if (installed && env.page.__XIAOCHAO_ENGINEERING__?.getSeatState?.()?.inGame === true) {
-        report('pending', '发现新构建，退出牌局后自动生效');
+      const engineering = env.page.__XIAOCHAO_ENGINEERING__;
+      // 新脚本会标明房间和大厅可以换。没这个标记时，仍只在座位记录离开牌局后换。
+      const blocked = typeof engineering?.allowScriptReplace === 'function'
+        ? engineering.allowScriptReplace() === false
+        : engineering?.getSeatState?.()?.inGame === true;
+      if (installed && blocked) {
+        const reason = typeof engineering?.scriptReplaceBlockedReason === 'function'
+          ? String(engineering.scriptReplaceBlockedReason() || '')
+          : '';
+        report('pending', reason
+          ? `发现新构建，${reason}，恢复后自动生效`
+          : '发现新构建，退出牌局后自动生效');
         return;
       }
       const token = ++sequence;
       const next = pending;
+      attempted = next;
+      injectionError = '';
+      injecting = true;
       const script = env.inject(`window.__xcDevLoaderManaged = true;\n${next}\n;window.__xcDevLoaderApplied = ${token};`);
-      await env.wait();
+      if (script && typeof script.then === 'function') await script;
+      const deadline = env.now() + 8000;
+      while (env.page.__xcDevLoaderApplied !== token && env.now() < deadline) await env.wait();
       script?.remove?.();
       if (env.page.__xcDevLoaderApplied !== token) throw new Error('脚本未执行，当前页面可能阻止了注入');
       const startup = env.page.__XIAOCHAO_STARTUP__;
@@ -42,7 +62,9 @@ export function startUserscriptDevLoader(env) {
       status.appliedAt = env.now();
       report('ready', '本地新构建已生效，无需刷新游戏');
     } catch (error) {
-      report('error', `热更新失败：${error?.message || error}`);
+      const message = String(error?.message || error);
+      if (injecting) injectionError = message;
+      report('error', `热更新失败：${message}`);
     } finally { busy = false; }
   }
   env.registerMenu('检查小抄热更新', () => { void check(); });

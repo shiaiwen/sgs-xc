@@ -180,6 +180,8 @@ export function preserveWallPaperThemeExpansion(
   return () => {
     restoreThemeItems();
     callMethod(scrollPanel, 'destroy', true);
+    scrollPanel = null;
+    drawContent = null;
     for (const background of boundPrompts) {
       callMethod(background, 'off', 'click', menu, menu.loadMore);
       callMethod(background, 'on', 'click', menu, nativeLoadMore);

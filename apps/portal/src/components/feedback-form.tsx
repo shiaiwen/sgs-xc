@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useId, useState } from "react";
 import { FormField } from "@/components/ui/form-field";
 import { RadioGroup } from "@/components/ui/radio-group";
@@ -127,7 +126,7 @@ export function FeedbackForm() {
 
     const duplicateMessage = duplicateNames.length
       ? duplicateNames.length === 1
-        ? `「${duplicateNames[0]}」已在附件列表中，未重复添加`
+        ? `${duplicateNames[0]}已在附件列表中，未重复添加`
         : `以下文件已在列表中，未重复添加：${duplicateNames.join("、")}`
       : "";
 
@@ -229,7 +228,7 @@ export function FeedbackForm() {
       {type === "bug" ? (
         <p className="feedback-form__notice">
           反馈 Bug 前请先确认小抄已升级到最新版本，可到{" "}
-          <Link href="/downloads">下载页</Link> 核对并更新后再提交。
+          <a href="/downloads">下载页</a> 核对并更新后再提交。
         </p>
       ) : null}
 

@@ -52,6 +52,7 @@ import {
 } from '../../const/wyqj-trial-card.ts';
 import type { AutoTaskSkipKey } from './auto-task-settings.ts';
 import type { AutoTaskWindows } from './auto-task-windows.ts';
+import { createAutoTaskRogueBp } from './auto-task-rogue-bp.ts';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -91,6 +92,9 @@ export interface AutoTaskRunnerDeps {
 }
 
 export interface AutoTaskRunner {
+  dispose(): void;
+  /** 元宝变动后刷新并领取任务、充消活动奖励，沿用原有筛选与节流。 */
+  claimCurrencyRewards(): void;
   /** 执行一轮全部子步骤（不等待签到等延后动作）。 */
   runPass(): void;
   /** 每日免费武将包。 */
@@ -181,6 +185,25 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
 
   const delay = (ms: number) => new Promise<void>((resolve) => tasks.later(resolve, ms));
   const active = () => !tasks.disposed && deps.enabled();
+  const rogueBp = createAutoTaskRogueBp({
+    active,
+    account: () => deps.account?.(),
+    claims,
+    later: (callback, delay) => tasks.later(callback, delay),
+    blocked,
+    awards: () => {
+      // 只借用界面的方法读取当前配置，不初始化窗口或创建奖励控件。
+      const view = windows.get('RogueCodexWindow', null);
+      try {
+        if (typeof view?.updateScrollList !== 'function') return [];
+        const collector = { dataList: [], listSignature: '', rebuildScoreItems() {}, refreshScoreItems() {} };
+        view.updateScrollList.call(collector);
+        return collector.dataList;
+      } finally {
+        windows.release('RogueCodexWindow');
+      }
+    }
+  });
 
   async function poll<T>(probe: () => T | null | undefined | false, attempts: number, interval: number): Promise<T | null> {
     for (let attempt = 0; attempt <= attempts; attempt += 1) {
@@ -2535,8 +2558,15 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
   }
 
   return {
+    dispose() { rogueBp.dispose(); },
+    claimCurrencyRewards() {
+      if (!active()) return;
+      runStep('充消任务', claimTasks);
+      runStep('充消活动', claimActivities);
+    },
     runPass() {
       if (!active()) return;
+      rogueBp.run(manager('ActivityManager'));
       // 新周卡/新军典会等回包，必须先挂监听，不能延后到下一拍以免漏掉已到达的列表。
       runClaimNewPrivilegeCards();
       tasks.later(() => claimFreeBlessDraws(blessNewManager()), 0);

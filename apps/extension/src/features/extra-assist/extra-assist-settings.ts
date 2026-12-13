@@ -1,5 +1,5 @@
 /**
- * 游戏辅助设置项：进阶辅助、自动托管、自动换将、百胜、酒馆目标等键与文案。
+ * 游戏辅助设置项：进阶辅助、自动换将、百胜等键与文案。
  */
 
 import type { XiaochaoConfigKey } from '../../config/config-schema.ts';
@@ -7,10 +7,8 @@ import type { XiaochaoConfigKey } from '../../config/config-schema.ts';
 export const SUNQUAN_ASSIST_KEY = 'assist.sunquanEnabled' satisfies XiaochaoConfigKey;
 export const PEIXIU_ASSIST_KEY = 'assist.peixiuEnabled' satisfies XiaochaoConfigKey;
 export const XUSHAO_ASSIST_KEY = 'assist.xushaoEnabled' satisfies XiaochaoConfigKey;
-export const AUTO_BOT_ENABLED_KEY = 'assist.autoBotEnabled' satisfies XiaochaoConfigKey;
 export const AUTO_HG_ENABLED_KEY = 'assist.autoHGEnabled' satisfies XiaochaoConfigKey;
 export const BAI_SHENG_ENABLED_KEY = 'assist.baiShengEnabled' satisfies XiaochaoConfigKey;
-export const AUTO_BOT_TAVERN_TARGET_KEY = 'assist.autoBotTavernTarget' satisfies XiaochaoConfigKey;
 
 export interface ExtraAssistCharacterSetting {
   key: typeof SUNQUAN_ASSIST_KEY | typeof PEIXIU_ASSIST_KEY | typeof XUSHAO_ASSIST_KEY;
@@ -23,15 +21,6 @@ export const EXTRA_ASSIST_CHARACTER_SETTINGS: readonly ExtraAssistCharacterSetti
   { key: PEIXIU_ASSIST_KEY, label: '裴秀', tooltip: '显示地图路线辅助' },
   { key: XUSHAO_ASSIST_KEY, label: '许邵', tooltip: '显示评鉴可连词框' }
 ];
-
-export const AUTO_BOT_TOOLTIP = [
-  '自动选将、出牌、桌上准备；大厅可建密码房或国战房',
-  '优先跟官方小杀推荐，超时改本地规则，再不行点托管',
-  '自己建的托管房才会补人机并开局；进别人的房只准备',
-  '可设酒馆时长目标，完成后自动停止',
-  '与盖主速刷同时开时，选将和出牌让给盖主',
-  '自动化操作存在账号风险，请自行斟酌'
-].join('\n');
 
 export const AUTO_HG_TOOLTIP = [
   '主公点将黄盖苦肉自杀速刷',

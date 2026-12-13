@@ -172,6 +172,12 @@ export interface MoveJudgeResult {
 }
 
 const judgmentsBySeat = new Map<number, number[]>();
+
+/** 自动出牌按颜色选项时，读取这个座位已经记录的 3571 判定牌。 */
+export function readRecordedJudgeCardIds(seatId: number): number[] {
+  if (!Number.isInteger(seatId) || seatId < 0) return [];
+  return [...(judgmentsBySeat.get(seatId) ?? [])];
+}
 const colorBySeat = new Map<number, number>();
 const shownJudgeBySeat = new Map<number, number[]>();
 /** 最近一次在展示区露面的判定牌号，椒遇回手时用来把牌认成确定牌。 */

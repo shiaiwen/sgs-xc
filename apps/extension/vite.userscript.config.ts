@@ -103,15 +103,19 @@ export function collapseUserscriptBody(source: string): string {
   return `${header}\n\n${out.trim()}\n`;
 }
 
-/** 正式构建：压成一行后另存一份给后台下载的小抄本体，装进油猴的那份套上启动代码。 */
+/** 正式构建：保留压缩器输出的合法换行，再分别生成下载本体和油猴启动脚本。 */
 function collapseUserscriptPlugin(version: string): Plugin {
   return {
     name: 'xiaochao-collapse-userscript',
     apply: 'build',
     writeBundle() {
-      const collapsed = collapseUserscriptBody(readFileSync(USERSCRIPT_FILE, 'utf8'));
-      writeFileSync(USERSCRIPT_PAYLOAD_FILE, buildUserscriptPayload(collapsed, version));
-      writeFileSync(USERSCRIPT_FILE, wrapUserscriptWithPayloadLoader(collapsed, version));
+      const bundled = readFileSync(USERSCRIPT_FILE, 'utf8');
+      const payload = buildUserscriptPayload(bundled, version);
+      const installed = wrapUserscriptWithPayloadLoader(bundled, version);
+      // 打包插件可能在字符串和注释中保留换行；改写它们会产出构建成功但无法执行的脚本。
+      new Function(installed);
+      writeFileSync(USERSCRIPT_PAYLOAD_FILE, payload);
+      writeFileSync(USERSCRIPT_FILE, installed);
     }
   };
 }

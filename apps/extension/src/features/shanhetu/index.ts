@@ -1,5 +1,5 @@
 /**
- * 山河图功能导出：地图透视、商店预览、剧情隐藏、换将提示与设置项。
+ * 山河图功能导出：地图透视、商店预览、换将提示与设置项。
  */
 
 export {
@@ -36,17 +36,12 @@ export {
   type ShanhetuShopPreviewListener
 } from './shanhetu-shop-controller.ts';
 export {
-  SHANHETU_AUTO_CANCEL_WUXIE_KEY,
-  SHANHETU_AUTO_CANCEL_WUXIE_SETTING,
-  SHANHETU_HIDE_STORY_KEY,
-  SHANHETU_HIDE_STORY_SETTING,
   SHANHETU_MAP_KEY,
   SHANHETU_MAP_SETTING,
   SHANHETU_OPEN_SHOP_LABEL,
   SHANHETU_OPEN_SHOP_TOOLTIP,
   SHANHETU_SHOP_PREVIEW_LABEL,
   SHANHETU_SHOP_PREVIEW_TOOLTIP,
-  SHANHETU_SWITCH_SETTINGS,
   type ShanhetuSwitchKey,
   type ShanhetuSwitchSetting
 } from './shanhetu-settings.ts';

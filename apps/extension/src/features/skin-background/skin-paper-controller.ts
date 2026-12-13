@@ -39,7 +39,6 @@ import {
   computeDetailButtonLayout,
   hideInjectedDetailButtons,
   hookSkinDetailWindowRefresh,
-  isPortraitSkinDetail,
   isSkinDetailWindowCandidate,
   resolveSkinDetailMount,
   resolveSkinDetailWindow,
@@ -299,7 +298,7 @@ export function installSkinPaperController(
     return shouldKeepMatchBackground(isCurrentMatchScene(locator), leavingMatch, locator.scene(), outgoingMatchScene);
   }
 
-  /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。结算窗在背景层之上，这里不收背景。 */
+  /** 全局背景开着时哪一页都显示，关着时只在牌局里显示。结算窗在背景层之上，这里不收背景。关掉皮肤做背景不撤已经铺上的图。 */
   function shouldShow(): boolean {
     if (!hasStoredPicture()) return false;
     if (configStore.get('skin.allPaper') === true) return true;

@@ -30,14 +30,44 @@ export function validateAnniversaryIdentity(body) {
   return scopeKey === body.scopeKey ? { scopeKey, account, userId, regionKey } : null;
 }
 
-/** 就绪报告必须包含真实计数和重置时间；缺字段不能被 Number(null) 转成可用的零。观察时间允许玩家电脑快两分钟，过旧的报告仍然拒绝。 */
+/** 校验前先消掉时钟和重置时间单位造成的误拒。这两种报告的计数仍然可用，直接拒绝会让界面一直停在待重试。 */
+function normalizeReadyReport(ready, now) {
+  if (!ready || typeof ready !== 'object') return ready;
+  // 观察时间取自玩家电脑。偏快时收到服务器当前时间，接收次数才不会从未来起算。
+  if (Number.isFinite(ready.observedAt) && ready.observedAt > now) ready.observedAt = now;
+  if (!Number.isFinite(ready.resetAt)) return ready;
+  // 游戏有的给秒、有的给毫秒。多乘一次 1000 会超过 36 小时上限，先换回毫秒再校验。
+  if (ready.resetAt > now + MAX_RESET_DISTANCE_MS) {
+    const asMilliseconds = ready.resetAt / 1000;
+    if (asMilliseconds > now && asMilliseconds <= now + MAX_RESET_DISTANCE_MS) ready.resetAt = asMilliseconds;
+  } else if (ready.resetAt < 1_000_000_000_000) {
+    const asMilliseconds = ready.resetAt * 1000;
+    if (asMilliseconds > now && asMilliseconds <= now + MAX_RESET_DISTANCE_MS) ready.resetAt = asMilliseconds;
+  }
+  return ready;
+}
+
+/** 只记拒绝原因，不记邀请码和账号。用来区分仍被拒绝的是时钟、重置时间还是计数字段。 */
+function readyRejectReason(ready, now) {
+  if (!ready) return 'missing';
+  if (typeof ready.code !== 'string' || !INVITE_CODE_PATTERN.test(ready.code)) return 'code';
+  if (!Number.isInteger(ready.used) || ready.used < 0 || ready.used > DAILY_BIND_LIMIT) return 'used';
+  if (!Number.isInteger(ready.boundUsed) || ready.boundUsed < 0) return 'bound_used';
+  if (!(ready.receiveLimit === null || (Number.isInteger(ready.receiveLimit) && ready.receiveLimit > 0))) return 'receive_limit';
+  if (!Number.isFinite(ready.resetAt) || ready.resetAt <= now || ready.resetAt > now + MAX_RESET_DISTANCE_MS) return 'reset_at';
+  if (!Number.isFinite(ready.observedAt) || ready.observedAt < now - READY_TTL_MS || ready.observedAt > now) return 'observed_at';
+  if (typeof ready.canBind !== 'boolean' || typeof ready.canReceive !== 'boolean') return 'flags';
+  return 'unknown';
+}
+
+/** 就绪报告必须包含真实计数和重置时间；缺字段不能被 Number(null) 转成可用的零。观察时间已在校验前收到服务器当前时间，过旧的报告仍然拒绝。 */
 function validReady(ready, now) {
   return ready && typeof ready.code === 'string' && INVITE_CODE_PATTERN.test(ready.code)
     && Number.isInteger(ready.used) && ready.used >= 0 && ready.used <= DAILY_BIND_LIMIT
     && Number.isInteger(ready.boundUsed) && ready.boundUsed >= 0
     && (ready.receiveLimit === null || (Number.isInteger(ready.receiveLimit) && ready.receiveLimit > 0))
     && Number.isFinite(ready.resetAt) && ready.resetAt > now && ready.resetAt <= now + MAX_RESET_DISTANCE_MS
-    && Number.isFinite(ready.observedAt) && ready.observedAt >= now - READY_TTL_MS && ready.observedAt <= now + CLIENT_CLOCK_SKEW_MS
+    && Number.isFinite(ready.observedAt) && ready.observedAt >= now - READY_TTL_MS && ready.observedAt <= now
     && typeof ready.canBind === 'boolean' && typeof ready.canReceive === 'boolean';
 }
 
@@ -244,12 +274,16 @@ async function pickPartner(client, row, now) {
 async function syncScope(client, row, body, now) {
   if (body.participationVersion !== row.participation_version) return fail('participation_conflict');
   const settling = isActivitySettling(now);
-  if (!settling && !validReady(body.ready, now)) return fail('ready_invalid');
+  if (!settling) normalizeReadyReport(body.ready, now);
+  if (!settling && !validReady(body.ready, now)) {
+    console.log(`[anniversary] ready_invalid ${readyRejectReason(body.ready, now)}`);
+    return fail('ready_invalid');
+  }
   let ready;
   if (!settling) {
   ready = { ...body.ready, canBind: body.ready.canBind && body.ready.used < DAILY_BIND_LIMIT,
     canReceive: body.ready.canReceive && (body.ready.receiveLimit === null || body.ready.boundUsed < body.ready.receiveLimit) };
-  // 电脑时间偏快时，把观察时间收到服务器当前时间。留在未来会让接收次数从未来起算，刚入账的绑定被漏掉。
+  // 校验前已把偏快的观察时间收到服务器当前时间，这里再收一次，避免中途写回未来时间。
   if (ready.observedAt > now) ready.observedAt = now;
   // 迟到的报告不覆盖更新的就绪状态，同日计数只能增加；跨日则使用新重置窗口。
   if (row.ready && row.ready.observedAt > ready.observedAt && row.ready.resetAt > now) ready = row.ready;

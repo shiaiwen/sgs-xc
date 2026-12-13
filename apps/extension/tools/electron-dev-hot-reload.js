@@ -33,8 +33,12 @@ export function createElectronDevHotReload({ readSource, getContents, report = c
           if (applied.get(item) === source) continue;
           const result = await item.executeJavaScript(`(() => {
             const bridge = window.__XIAOCHAO_ENGINEERING__;
-            if (!window.__XIAOCHAO_STARTUP__ || !bridge ||
-                typeof bridge.getSeatState !== 'function' || bridge.getSeatState()?.inGame !== false) return false;
+            if (!window.__XIAOCHAO_STARTUP__ || !bridge) return false;
+            // 新桥直接告诉能不能换；自动挂机运行中会返回 false。旧桥只认座位是否在局里。
+            const replaceAllowed = typeof bridge.allowScriptReplace === 'function'
+              ? bridge.allowScriptReplace() === true
+              : typeof bridge.getSeatState === 'function' && bridge.getSeatState()?.inGame === false;
+            if (!replaceAllowed) return false;
             const run = new Function(${JSON.stringify(source)});
             run();
             console.info('[小抄开发热更新] 新构建已生效，游戏页面未刷新');

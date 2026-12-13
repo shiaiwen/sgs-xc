@@ -4,6 +4,7 @@
 
 import type { LayaObjectLocator, LayaRuntimeWindow } from '../../adapters/laya-object-locator.ts';
 import { locateGameScene, locateSceneManager } from '../seat-display/game-scene-locator.ts';
+import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import {
   AI_PROMPT_LABEL,
   AI_PROMPT_TITLE,
@@ -136,20 +137,51 @@ function fillHostSeats(
   return true;
 }
 
-function cancelSpareSeatPrompt(locator: LayaObjectLocator): boolean {
+/**
+ * 点游戏确认窗里的指定按钮。
+ * 按钮数据和回调都在 confirm.confirmData.buttonArr 上，确认窗实例本身只有绘制用的 btnList。
+ * titles 有值时只接受这些标题；标题为空默认放行，requireExactTitle 为 true 时拒绝。
+ */
+export function confirmPromptButton(
+  locator: LayaObjectLocator,
+  label: string,
+  titles?: readonly string[],
+  requireExactTitle = false
+): boolean {
   const layer = locator.layer('PromptLayer');
   const confirm = asRecord(layer?.confirmWin) ?? asRecord(locator.window('ConfirmWindow'));
   if (!confirm) return false;
-  const title = String(asRecord(confirm.confirmData)?.title ?? '');
-  if (title !== '提示') return false;
-  const cancel = ((confirm.buttonArr as unknown[]) || []).map(asRecord).find((item) => String(item?.label ?? '') === '取消');
-  if (!cancel) return false;
-  const callback = cancel.callBack;
-  if (typeof callback === 'function') {
-    callback.apply(cancel.thisObject ?? confirm, (cancel.args as unknown[]) || []);
-    return true;
+  const data = asRecord(confirm.confirmData);
+  if (!data) return false;
+  const title = String(data.title ?? '').trim();
+  if (titles?.length) {
+    if (!title && requireExactTitle) return false;
+    if (title && !titles.includes(title)) return false;
   }
-  return mousePress(cancel);
+  const buttons = Array.isArray(data.buttonArr) ? data.buttonArr as unknown[] : [];
+  const target = buttons.map(asRecord).find((item) => item && String(item.label ?? '') === label);
+  if (!target) return false;
+  const callback = target.callBack;
+  if (typeof callback === 'function') {
+    const params = target.callBackParams;
+    const args = Array.isArray(params) ? params : params === undefined || params === null ? [] : [params];
+    callback.apply(target.thisObject ?? confirm, args);
+  }
+  // 取消按钮通常没有回调，点它只等于关窗；游戏 btnClickHandler 也会按 clickClose 收窗。
+  // 回调如果已经换成另一个确认窗或自己收掉了，就不再动当前窗口。
+  if (confirm.destroyed !== true && asRecord(confirm.confirmData) === data) {
+    const hide = layer?.HideConfirmWin;
+    if (typeof hide === 'function') {
+      try { hide.call(layer); } catch { /* ignore */ }
+    } else if (typeof confirm.RemoveFromParent === 'function') {
+      try { confirm.RemoveFromParent(); } catch { /* ignore */ }
+    }
+  }
+  return true;
+}
+
+function cancelSpareSeatPrompt(locator: LayaObjectLocator): boolean {
+  return confirmPromptButton(locator, '取消', ['提示'], true);
 }
 
 /** 定位桌面/牌桌场景。 */
@@ -161,6 +193,7 @@ export function locateTableScene(globalObject?: LayaRuntimeWindow): UnknownRecor
 
 /** 读取本家账号编号。 */
 export function readSelfUserId(locator: LayaObjectLocator, globalObject?: LayaRuntimeWindow): number {
+  if (globalObject) return Number(resolveGameAccountId(globalObject, locator)) || 0;
   const user = locator.manager('UserInfoManger');
   const context = locator.gameContext() ?? asRecord((globalObject ?? {}) as UnknownRecord)?.GameContext;
   return Number(
@@ -180,8 +213,9 @@ export function clickHuangGai(windowInstance: UnknownRecord): 'picked' | 'missin
   if (!picked) return 'missing';
   if (windowInstance.__xcHgSelectedGeneralUi === picked) return 'skipped';
   const card = asRecord(picked);
-  const click = typeof card?.onClickGeneralCard === 'function'
-    ? () => card.onClickGeneralCard()
+  const cardClick = card?.onClickGeneralCard;
+  const click = typeof cardClick === 'function'
+    ? () => cardClick.call(card)
     : typeof windowInstance.onClickGeneralCard === 'function'
       ? () => (windowInstance.onClickGeneralCard as (ui: unknown) => void)(picked)
       : null;
@@ -271,26 +305,13 @@ export function runKurouTick(
   return action;
 }
 
-/** 提示框标题匹配时点指定按钮。 */
+/** 提示框标题匹配时点指定按钮。标题为空时沿用旧行为，仍允许点击。 */
 export function confirmNamedPrompt(
   locator: LayaObjectLocator,
   title: string,
   label: string
 ): boolean {
-  const layer = locator.layer('PromptLayer');
-  const confirm = asRecord(layer?.confirmWin) ?? asRecord(locator.window('ConfirmWindow'));
-  if (!confirm) return false;
-  const data = asRecord(confirm.confirmData);
-  if (data && String(data.title ?? '') && String(data.title) !== title) return false;
-  const buttons = (confirm.buttonArr as unknown[]) || [];
-  const target = buttons.map(asRecord).find((item) => String(item?.label ?? '') === label);
-  if (!target) return false;
-  const callback = target.callBack;
-  if (typeof callback === 'function') {
-    callback.apply(target.thisObject ?? confirm, (target.args as unknown[]) || []);
-    return true;
-  }
-  return clickLayaNode(target);
+  return confirmPromptButton(locator, label, title ? [title] : undefined);
 }
 
 function openDianjiang(scene: UnknownRecord): void {

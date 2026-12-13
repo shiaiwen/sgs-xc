@@ -7,8 +7,8 @@
  */
 
 import { createLifecycle } from '../runtime/lifecycle.js';
-import { installStallMonitor } from '../runtime/perf-monitor';
 import { ACCOUNT_SESSION_SYNC_MS } from '../const/poll-intervals';
+import { AUTO_BOT_ENABLED_KEY } from '../const/auto-bot.ts';
 import {
   getMissingGameRuntimeDependencies,
   installRuntimeBridge,
@@ -16,10 +16,11 @@ import {
 } from '../runtime/wait-for-game-runtime.js';
 import {
   describeHallStartupProbe,
-  isHallLoginTransitionLoading,
   isXiaochaoGameplayUiReady
 } from '../features/skin-background/skin-runtime';
+import { canReplaceRunningScript } from '../features/skin-background/skin-background-session';
 import { createLayaObjectLocator, type LayaRuntimeWindow } from '../adapters/laya-object-locator';
+import { readUserDataSelf } from '../runtime/game-account-session';
 import type { PlatformAdapter } from '../adapters/platform';
 import {
   mountXiaochaoApp,
@@ -76,10 +77,11 @@ import {
 } from '../features/anniversary-assist/anniversary-assist-registry';
 import { installDdzShopAutoExchange } from '../features/ddz-shop/ddz-shop-auto-exchange';
 import { installBlessRateController } from '../features/bless/bless-rate-controller';
+import { installCancelWuxieController } from '../features/play-assist';
 import { installShanhetuController } from '../features/shanhetu';
 import { createPeixiuRouteStore, installExtraAssistController } from '../features/extra-assist';
 import { installAutoHgController } from '../features/auto-hg';
-import { installAutoBotController } from '../features/auto-bot';
+import { installAutoBotController, setAutoBotBootstrapState, setAutoBotController, setAutoBotInstallError } from '../features/auto-bot';
 import { installUpdateNoticeController } from '../features/update-notice';
 import { installGiftCodeController } from '../features/gift-code';
 import { installCustomRechargeController } from '../features/discount-recharge/custom-recharge-controller';
@@ -90,6 +92,7 @@ import { installTiesuoRecastController } from '../features/cards/tiesuo-recast-c
 import { installClassicRoomFilterController } from '../features/room-filter/classic-room-filter-controller';
 import { installRoomSeatIpGuard } from '../features/room-filter/room-seat-ip-guard.ts';
 import { installCampChatRightPanelController } from '../features/in-game-chat/camp-chat-right-panel';
+import { installMuteRoomTipController } from '../features/in-game-chat/mute-room-tip-controller';
 import {
   ensureSkinTraceDiagnostics,
   installSkinTraceConsoleBridge,
@@ -118,11 +121,68 @@ function pageStorage(): Storage | undefined {
   }
 }
 
+type ProbeRecord = Record<string, unknown>;
+function probeRecord(value: unknown): ProbeRecord | null {
+  return value && typeof value === 'object' ? value as ProbeRecord : null;
+}
+
+/** 账号读不到时，把各来源的可用性挂到 __XIAOCHAO_STARTUP__，方便在控制台直接定位。 */
+function describeAccountProbe(globalObject: LayaRuntimeWindow): Record<string, unknown> {
+  const locator = createLayaObjectLocator(globalObject);
+  const probe: Record<string, unknown> = {};
+  try {
+    const manager = locator.manager('UserInfoManger');
+    const self = probeRecord(manager?.Self) ?? probeRecord(manager?.self);
+    probe.userInfo = Boolean(manager);
+    probe.userInfoSelf = Boolean(self);
+    probe.userInfoMyId = Boolean(manager?.myID ?? manager?.MyID ?? manager?.userID ?? manager?.UserID);
+  } catch { probe.userInfo = 'throw'; }
+  try {
+    probe.loginManager = Boolean(locator.manager('LoginManager'));
+  } catch { probe.loginManager = 'throw'; }
+  try {
+    const context = locator.gameContext();
+    probe.gameContext = Boolean(context);
+    probe.gameContextId = Boolean(context?.myID ?? context?.MyID ?? context?.userID ?? context?.UserID);
+  } catch { probe.gameContext = 'throw'; }
+  try {
+    const self = readUserDataSelf(globalObject);
+    probe.userDataSelf = Boolean(self);
+    probe.userDataClient = Boolean(self?.clientId ?? self?.ClientId ?? self?.ClientID);
+  } catch { probe.userDataSelf = 'throw'; }
+  try {
+    const scene = probeRecord(locator.scene());
+    probe.sceneName = String(scene?.SceneName ?? '');
+    const seats = probeRecord(scene?.seatListView)?.seatList
+      ?? probeRecord(scene?.seatContainer)?.seatUIs
+      ?? scene?.seatList;
+    probe.seatCount = Array.isArray(seats) ? seats.length : 0;
+    let selfSeats = 0;
+    const idFields = new Set<string>();
+    if (Array.isArray(seats)) {
+      for (const raw of seats) {
+        const seat = probeRecord(raw);
+        const info = probeRecord(seat?.WaitInfo) ?? probeRecord(seat?.waitInfo)
+          ?? probeRecord(seat?.PlayerInfo) ?? probeRecord(seat?.playerInfo);
+        if (seat?.isSelf === true || seat?.IsSelf === true
+          || info?.isSelf === true || info?.IsSelf === true) selfSeats += 1;
+        for (const key of ['clientId', 'ClientId', 'playerid', 'playerID', 'playerId', 'PlayerId', 'userID', 'UserID', 'userId', 'UserId']) {
+          if (info?.[key] != null) { idFields.add(key); break; }
+        }
+      }
+    }
+    probe.selfSeats = selfSeats;
+    probe.seatIdFields = [...idFields];
+  } catch { probe.sceneName = 'throw'; }
+  return probe;
+}
+
 /** 核心装好后对外暴露的面板挂载 / 会话同步句柄。 */
 interface XiaochaoCoreRuntime {
   mountPanelShell(layout?: XiaochaoPanelLayout): ReturnType<typeof mountXiaochaoApp> | undefined;
   teardownPanel(): void;
   startAccountActions(): void;
+  accountActionsStarted(): boolean;
 }
 
 /** Electron 和油猴共用的启动边界；平台差异只能通过 adapter 注入。 */
@@ -145,7 +205,6 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
   }
   disposeOrphanTipStayHooks(window);
   const lifecycle = createLifecycle();
-  lifecycle.register(installStallMonitor(window));
   // popup protector：只卸旧守卫；技能 tip 停驻等进大厅后再挂，避免登录初始化链被打断
   lifecycle.register(installGameNativePopupProtector(window));
   const configStore = createConfigStore(createPlatformConfigStorage(platform));
@@ -174,6 +233,7 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
   let coreStartError: unknown = null;
   let startupTimer: number | undefined;
   let nextHallDiagnosticAt = 0;
+  let nextAccountProbeAt = 0;
 
   const probeRuntimeReady = () => {
     const missing = getMissingGameRuntimeDependencies({ globalObject: window });
@@ -192,6 +252,10 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
    */
   const syncAccountSession = () => {
     if (lifecycle.disposed || coreStartError) return;
+    // 账号编号可能早于大厅组件就绪；先同步账号和云配置，不等场景探测通过。
+    configStore.syncAccount();
+    startupStatus.account = configStore.account();
+    accountConfigSync.checkAccount();
     const missing = probeRuntimeReady();
     startupStatus.missing = missing;
     if (missing.includes('GameHallUi') && Date.now() >= nextHallDiagnosticAt) {
@@ -202,9 +266,18 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
       delete startupStatus.hallProbe;
     }
     const gameReady = Boolean(document.body) && missing.length === 0;
-    if (core || gameReady) {
-      configStore.syncAccount();
-      accountConfigSync.checkAccount();
+    if (configStore.account() === NO_CONFIG_ACCOUNT) {
+      if (Date.now() >= nextAccountProbeAt) {
+        nextAccountProbeAt = Date.now() + 3000;
+        startupStatus.accountProbe = describeAccountProbe(window as LayaRuntimeWindow);
+      }
+    } else if (startupStatus.accountProbe) {
+      delete startupStatus.accountProbe;
+    }
+    // 核心已经在跑且账号已读到：即使当前界面不被识别成标准大厅/牌局
+    //（例如演武军争的房间内），也要装配账号动作，房间内的坐下/点将/开局才能执行。
+    if (core && configStore.account() !== NO_CONFIG_ACCOUNT && !accountConfigSync.awaitingServer()) {
+      core.startAccountActions();
     }
     if (!gameReady) {
       if (!core) startupStatus.state = 'waiting';
@@ -251,15 +324,28 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
     platform,
     getMissingGameRuntimeDependencies,
     waitForGameRuntime,
+    // core 就绪前不接受热更新替换，避免新构建在 bootstrap 中途再拆一次生命周期。
+    allowScriptReplace: () => false,
     mountPanelShell: () => core?.mountPanelShell()
   });
 
   function checkStartup(): void {
     startupTimer = undefined;
     if (lifecycle.disposed) return;
-    syncAccountSession();
-    if (!core && !coreStartError) {
-      startupTimer = window.setTimeout(checkStartup, PANEL_STARTUP_CHECK_MS);
+    try {
+      syncAccountSession();
+    } catch (error) {
+      // 场景切换瞬间读 Laya 对象可能抛错；不能让补查循环就此停掉。
+      console.warn('[xiaochao] 账号同步失败，稍后重试', error);
+    }
+    if (coreStartError) return;
+    // 核心先起来但账号编号还没读到时（登录回包可能早于用户信息就绪），
+    // 慢速补查，直到账号动作装好；装好后不再轮询。
+    const pending = !core || !core.accountActionsStarted();
+    startupStatus.accountActions = !core ? 'none' : pending ? 'pending' : 'started';
+    setAutoBotBootstrapState(`账号 ${configStore.account()}，装配 ${startupStatus.accountActions}`);
+    if (pending) {
+      startupTimer = window.setTimeout(checkStartup, core ? ACCOUNT_SESSION_SYNC_MS : PANEL_STARTUP_CHECK_MS);
     }
   }
 
@@ -361,6 +447,7 @@ function startXiaochaoCore(
   const roomSeatIpGuard = installRoomSeatIpGuard(window, gameEvents);
   lifecycle.register(roomSeatIpGuard.dispose);
   lifecycle.register(installCampChatRightPanelController(window, gameEvents).dispose);
+  lifecycle.register(installMuteRoomTipController(window));
   lifecycle.register(installSeatStateController(seatStateStore, window, { gameEvents }));
   lifecycle.register(installGameLifecycleEvents(seatStateStore, gameEvents));
   lifecycle.register(gameEvents.subscribe((event) => {
@@ -374,6 +461,7 @@ function startXiaochaoCore(
   lifecycle.register(mingpaiRuntime.dispose);
   lifecycle.register(installNativeMingpaiPreviewController(configStore, seatStateStore, gameCardCatalog, mingpaiEngine, gameEvents));
   lifecycle.register(installCountdownSecondsController(configStore, window, gameEvents));
+  lifecycle.register(installCancelWuxieController(configStore, { gameEvents }));
   lifecycle.register(cardLabels.dispose);
   lifecycle.register(installAiPlayerTipController(gameEvents, window));
   lifecycle.register(installChooseFigureController(window, gameEvents));
@@ -461,17 +549,42 @@ function startXiaochaoCore(
     } catch (error) {
       console.error('[xiaochao] 周年庆互助初始化失败，面板仍可用', error);
     }
+    // 各功能分开装配，某一个初始化失败不能拖垮后面的自动挂机。
     try {
       lifecycle.register(installDdzShopAutoExchange({ cardConfigSource, configStore }));
+    } catch (error) {
+      console.error('[xiaochao] 商店自动兑换初始化失败，其余功能继续', error);
+    }
+    try {
       lifecycle.register(installGiftCodeController({ configStore }));
+    } catch (error) {
+      console.error('[xiaochao] 礼包码初始化失败，其余功能继续', error);
+    }
+    try {
       const autoHg = installAutoHgController(configStore, { gameEvents });
       lifecycle.register(autoHg.dispose);
       messageFilters.push(autoHg.filterMessage);
-      const autoBot = installAutoBotController(configStore, { gameEvents });
-      lifecycle.register(autoBot.dispose);
+    } catch (error) {
+      console.error('[xiaochao] 盖主速刷初始化失败，其余功能继续', error);
+    }
+    try {
+      const autoBot = installAutoBotController(configStore, {
+        gameEvents,
+        cardConfigSource,
+        isRedCard: (cardId) => {
+          const card = gameCardCatalog.resolve(cardId);
+          return card?.suit ? card.isRed : null;
+        }
+      });
+      setAutoBotController(autoBot);
+      lifecycle.register(() => {
+        autoBot.dispose();
+        setAutoBotController(null);
+      });
       messageFilters.push(autoBot.filterMessage);
     } catch (error) {
       console.error('[xiaochao] 账号自动操作初始化失败，面板仍可用', error);
+      setAutoBotInstallError(String((error as Error)?.message || error));
     }
   }
   lifecycle.register(installMicroClientMessageSource(gameEvents, window, {
@@ -547,13 +660,30 @@ function startXiaochaoCore(
     mountedApp = undefined;
   }
   // 用完整调试 getter 覆盖启动早期的瘦桥
+  const scriptReplaceLocator = createLayaObjectLocator(window as LayaRuntimeWindow);
+  // 自动挂机在内存里记着房间会话、开局冷却和出牌代次；热更新换掉脚本会把这些清零，
+  // 新实例会在旧请求还在途时重发建房、坐下、补人机和开始，房间会卡在加载中。
+  const autoBotRunning = (): boolean => configStore.get(AUTO_BOT_ENABLED_KEY) === true;
+  // 热更新只看这个结果。房间里座位还在时，真实快照仍是在局里，但这里要让加载器放行。
+  const allowScriptReplace = () => !autoBotRunning() && canReplaceRunningScript(
+    scriptReplaceLocator,
+    seatStateStore.getSnapshot().inGame
+  );
   installRuntimeBridge(window, {
     lifecycle,
     platform,
     getMissingGameRuntimeDependencies,
     waitForGameRuntime,
     mingpaiNativePerf: mingpaiPerf,
-    getSeatState: () => seatStateStore.getSnapshot(),
+    allowScriptReplace,
+    // 加载器用它告诉用户为什么现在不换，例如自动挂机运行中。
+    scriptReplaceBlockedReason: () => (autoBotRunning() ? '自动挂机运行中' : ''),
+    getSeatState: () => {
+      const snapshot = seatStateStore.getSnapshot();
+      // 已装上的加载器只读 inGame。房间和大厅必须报成不在局里，否则保存后一直不换脚本。
+      if (allowScriptReplace()) return { ...snapshot, inGame: false };
+      return snapshot;
+    },
     getRecentCardState: () => recentCardStore.getSnapshot(),
     getDeckRecordState: () => deckRecordStore.getSnapshot(),
     getMingpaiState: () => mingpaiEngine.getSnapshot(),
@@ -565,7 +695,8 @@ function startXiaochaoCore(
   return {
     mountPanelShell,
     teardownPanel,
-    startAccountActions
+    startAccountActions,
+    accountActionsStarted: () => accountActionsStarted
   };
 }
 

@@ -89,7 +89,7 @@ function userVisibleFieldsChanged(before, after) {
     || String(before.changelogUrl || '') !== String(after.changelogUrl || '');
 }
 
-/** 用户勾选邮件通知且工单创建成功后，发送「已收到」确认信。 */
+/** 用户勾选邮件通知且工单创建成功后，发送已收到确认信。 */
 export function notifyUserFeedbackSubmitted(ticket) {
   if (!feedbackMailEnabled()) return;
   const address = feedbackStatusNotifyAddress(ticket);

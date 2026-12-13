@@ -39,6 +39,19 @@ test('微端牌局中暂存最新构建，空闲后仅执行一次且不刷新�
   assert.equal(f.context.window.executions, 1);
 });
 
+test('自动挂机运行中即使在大厅也不替换；关闭后自动生效', async () => {
+  const f = fixture();
+  await f.reload.check();
+  f.context.window.__XIAOCHAO_ENGINEERING__.allowScriptReplace = () => false;
+  f.setInGame(false);
+  f.setSource('window.applied = 2');
+  await f.reload.check();
+  assert.equal(f.context.window.applied, undefined);
+  f.context.window.__XIAOCHAO_ENGINEERING__.allowScriptReplace = () => true;
+  await f.reload.check();
+  assert.equal(f.context.window.applied, 2);
+});
+
 test('不执行不完整构建，恢复完整构建后仍能更新', async () => {
   const f = fixture();
   await f.reload.check();

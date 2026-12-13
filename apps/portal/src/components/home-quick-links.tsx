@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
 
 function QuickLinkIcon({ children }: { children: ReactNode }) {
   return (
@@ -86,23 +85,18 @@ export function HomeQuickLinks() {
             <span>{item.label}</span>
           </>
         );
-        if (item.external) {
-          return (
-            <a
-              key={item.href}
-              href={item.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={className}
-            >
-              {body}
-            </a>
-          );
-        }
+        // 静态站点上用客户端跳转时，预取会先拿到整页 HTML，第一次点击会被吃掉。普通链接由浏览器直接打开。
         return (
-          <Link key={item.href} href={item.href} className={className}>
+          <a
+            key={item.href}
+            href={item.href}
+            className={className}
+            {...(item.external
+              ? { target: "_blank", rel: "noopener noreferrer" }
+              : {})}
+          >
             {body}
-          </Link>
+          </a>
         );
       })}
     </nav>

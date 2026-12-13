@@ -34,15 +34,23 @@ import {
   WALLPAPER_FAVORITES_TAB_DEFAULT_HEIGHT,
   WALLPAPER_TAB_TEXTURE_SHADOW_WIDTH
 } from '../../const/wallpaper-favorites-tab-layout.ts';
-import { WALLPAPER_LIVE_PANEL_KEY, WALLPAPER_MENU_TAB_SKIN, isWallpaperMenuLiveTabValue } from '../../const/wallpaper-menu.ts';
+import {
+  WALLPAPER_LIVE_PANEL_KEY,
+  WALLPAPER_MENU_TAB_SKIN,
+  isWallpaperMenuLiveTabValue,
+  rememberWallpaperItemVisible,
+  restoreWallpaperItemVisible
+} from '../../const/wallpaper-menu.ts';
 import type { MethodPatcher, PatchableFunction } from '../../runtime/method-patch.ts';
 import type { BackgroundFavorite, BackgroundResource, SkinBackgroundStore } from './skin-background-store.ts';
 import { raiseWallpaperSelectedMark } from './wallpaper-selection-marks.ts';
+import { ensureWallPaperMainTabsVisible } from './wallpaper-theme-tag-tabs.ts';
 import {
   patchFavoriteBgLoadImageForDataUrl,
   peekFavoriteListThumbDataUrl,
   resolveFavoriteListThumbDataUrl,
 } from './favorite-list-thumb.ts';
+import { uniformCoverScale } from './background-fit.ts';
 import {
   asRecord,
   callMethod,
@@ -101,6 +109,11 @@ interface MenuState {
   loadMoreVisibility?: { text: unknown; background: unknown };
   /** 显示小抄列表时被藏起来的动态皮肤列表，回到动态皮肤页时还回去。 */
   hiddenLivePanel?: UnknownRecord;
+  /** 小抄列表盖住官方列表前，静态皮肤面板是否本来就显示着。 */
+  nativePanelWasVisible?: boolean;
+  noSkinWasVisible?: boolean;
+  /** 主题格子已被小抄列表藏起，收起小抄页时要按藏之前的显隐还回去。 */
+  officialListsHidden?: boolean;
   tabEvent?: string;
   tabBound?: boolean;
 }
@@ -117,6 +130,13 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
 
   const laya = () => asRecord(globalObject.Laya);
   const layaEvent = () => asRecord(laya()?.Event);
+
+  // 打开面板之前就把收藏图缩好。用户点进小抄背景时直接用缓存，不用对着空格子等下载。
+  for (const favorite of store.favorites()) {
+    const sourceUrl = favorite.previewUrl || favorite.resource.url;
+    if (!sourceUrl || options.isUploaded(favorite)) continue;
+    void resolveFavoriteListThumbDataUrl(sourceUrl).catch(() => {});
+  }
 
   function stateOf(menu: UnknownRecord): MenuState {
     let state = states.get(menu);
@@ -248,7 +268,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
       const data = asRecord(item.data);
       if (!data) return;
       data.IconURL = dataUrl;
-      // 缓存命中和异步下载统一写数据；updateUI 在节点完成 Draw 后才把图片交给加载器。
+      // 图往往比格子第一次绘制更晚到。节点已经在了就直接贴；还没有就先画一次把节点建出来。
+      if (!asRecord(item.bg) && typeof item.Draw === 'function') callMethod(item, 'Draw');
       callMethod(item, 'updateUI');
     };
 
@@ -260,9 +281,8 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     void resolveFavoriteListThumbDataUrl(sourceUrl)
       .then(applyDataUrl)
       .catch((error) => {
+        // 原图地址交给游戏也会因跨域或体积卡住，失败就留名字，不要再塞整张大图。
         skinTrace('favorite-thumb-failed', { url: sourceUrl, error: String(error) });
-        // 下载或缩图失败时仍让游戏试原地址，避免格子一直空着。
-        applyDataUrl(sourceUrl);
       });
   }
 
@@ -282,56 +302,113 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
   }
 
   function releasePreview(item: UnknownRecord, background = asRecord(item.bg)): void {
-    const cropped = background ? previewTextures.get(background) : undefined;
-    if (!background || !cropped) return;
+    const tracked = background ? previewTextures.get(background) : undefined;
+    if (!background || !tracked) return;
     previewTextures.delete(background);
-    const source = asRecord(cropped.__xcSourceTexture);
-    unlockPreviewBitmap(source);
-    unlockPreviewBitmap(cropped);
-    callMethod(source, '_removeReference');
-    callMethod(cropped, 'destroy', false);
+    // 裁切图和原图共用同一张位图。只解锁，不能销毁，否则游戏里的原图也会没。
+    unlockPreviewBitmap(tracked);
+    const cropped = asRecord(background.__xcPreviewCrop);
+    if (cropped && cropped !== tracked) cropped.bitmap = null;
+    delete background.__xcPreviewCrop;
+    delete background.__xcPreviewSource;
   }
 
-  /** 预览图按 95×40 居中裁切。 */
-  function cropPreview(item: UnknownRecord): boolean {
+  /** 记下格子左上角。游戏随后会把图按原比例挪到中间，不能把挪过的位置当成格子原点。 */
+  function rememberPreviewSlot(background: UnknownRecord): void {
+    if (background.__xcPreviewSlotX !== undefined) return;
+    background.__xcPreviewSlotX = Number(background.x) || 0;
+    background.__xcPreviewSlotY = Number(background.y) || 0;
+  }
+
+  /**
+   * 从原图中心裁出和格子同比例的一块。
+   * 不能先缩放再套裁剪框，两步叠在一起会把比例拉坏。
+   */
+  function cropCoverTexture(source: UnknownRecord, textureWidth: number, textureHeight: number): UnknownRecord | null {
+    const scale = uniformCoverScale(PREVIEW_WIDTH, PREVIEW_HEIGHT, textureWidth, textureHeight);
+    let cropWidth = Math.max(1, Math.round(PREVIEW_WIDTH / scale));
+    let cropHeight = Math.max(1, Math.round(PREVIEW_HEIGHT / scale));
+    if (cropWidth > textureWidth) cropWidth = Math.round(textureWidth);
+    if (cropHeight > textureHeight) cropHeight = Math.round(textureHeight);
+    let cropX = Math.max(0, Math.round((textureWidth - cropWidth) / 2));
+    let cropY = Math.max(0, Math.round((textureHeight - cropHeight) / 2));
+    if (cropX + cropWidth > textureWidth) cropX = Math.round(textureWidth) - cropWidth;
+    if (cropY + cropHeight > textureHeight) cropY = Math.round(textureHeight) - cropHeight;
+    const Texture = laya()?.Texture as { createFromTexture?: (...args: unknown[]) => UnknownRecord } | undefined;
+    const cropped = asRecord(Texture?.createFromTexture?.(source, cropX, cropY, cropWidth, cropHeight));
+    if (!cropped) return null;
+    // 裁切结果和格子同比例。清掉原图留白，铺进格子时才不会再被拉变形。
+    cropped.offsetX = 0;
+    cropped.offsetY = 0;
+    cropped.sourceWidth = cropWidth;
+    cropped.sourceHeight = cropHeight;
+    cropped.width = cropWidth;
+    cropped.height = cropHeight;
+    return cropped;
+  }
+
+  /**
+   * 铺满 95×40，多出来的边裁掉，原图不拉变形。
+   * 人像切左右，横图切上下，中间一块留得最全。
+   * 贴图加载完游戏会把缩放改回原比例，所以裁好的图要按格子大小再写回去。
+   */
+  function fitPreview(item: UnknownRecord): boolean {
     const background = asRecord(item.bg);
     if (!background) return false;
-    const texture = asRecord(background.texture);
-    if (!texture || (background.skin && texture.url !== background.skin)) {
-      callMethod(background, 'size', PREVIEW_WIDTH, PREVIEW_HEIGHT);
-      return false;
+    const displayed = asRecord(background.texture);
+    const source = displayed && displayed !== background.__xcPreviewCrop
+      ? displayed
+      : asRecord(background.__xcPreviewSource);
+    if (!source || (background.skin && source.url && source.url !== background.skin)) return false;
+    if (!textureAlive(source)) return reloadPreview(item);
+    const textureWidth = Number(source.width) || Number(source.sourceWidth);
+    const textureHeight = Number(source.height) || Number(source.sourceHeight);
+    if (!(textureWidth > 0 && textureHeight > 0)) return false;
+    rememberPreviewSlot(background);
+    background.x = Number(background.__xcPreviewSlotX) || 0;
+    background.y = Number(background.__xcPreviewSlotY) || 0;
+    background.scrollRect = null;
+    background.scaleX = 1;
+    background.scaleY = 1;
+    if (background.__xcPreviewSource !== source || background.texture !== background.__xcPreviewCrop) {
+      const cropped = cropCoverTexture(source, textureWidth, textureHeight);
+      if (!cropped) return false;
+      const previous = asRecord(background.__xcPreviewCrop);
+      if (previous && previous !== source) previous.bitmap = null;
+      background.__xcPreviewSource = source;
+      background.__xcPreviewCrop = cropped;
+      background.texture = cropped;
     }
-    if (!textureAlive(texture)) return reloadPreview(item);
-    if (texture === previewTextures.get(background)) return true;
-    const width = Number(texture.width);
-    const height = Number(texture.height);
-    if (!(width > 0 && height > 0)) return false;
-    const ratio = PREVIEW_WIDTH / PREVIEW_HEIGHT;
-    let cropWidth = width;
-    let cropHeight = height;
-    let offsetX = 0;
-    let offsetY = 0;
-    if (width / height > ratio) {
-      cropWidth = height * ratio;
-      offsetX = (width - cropWidth) / 2;
-    } else if (width / height < ratio) {
-      cropHeight = width / ratio;
-      offsetY = (height - cropHeight) / 2;
+    background.width = PREVIEW_WIDTH;
+    background.height = PREVIEW_HEIGHT;
+    if (source !== previewTextures.get(background)) {
+      lockPreviewBitmap(source);
+      previewTextures.set(background, source);
     }
-    const TextureClass = asRecord(laya()?.Texture);
-    const cropped = asRecord(callMethod(TextureClass, 'createFromTexture', texture, offsetX, offsetY, cropWidth, cropHeight));
-    if (!cropped) return false;
-    Object.defineProperty(cropped, 'url', { value: String(background.skin || texture.url) });
-    callMethod(texture, '_addReference');
-    cropped.__xcSourceTexture = texture;
-    // 锁住贴图，避免游戏过一会儿回收没用到的图。上传的预览没有可再下载的地址，回收后格子会空。
-    lockPreviewBitmap(texture);
-    lockPreviewBitmap(cropped);
-    releasePreview(item);
-    previewTextures.set(background, cropped);
-    background.texture = cropped;
-    callMethod(background, 'size', PREVIEW_WIDTH, PREVIEW_HEIGHT);
     return true;
+  }
+
+  /** 游戏在加载回调里改完尺寸后再铺一次，避免这一拍又变回原比例。 */
+  function hookPreviewLoadComplete(item: UnknownRecord, background: UnknownRecord): void {
+    if (background.__xcFavoriteFitHooked === true) return;
+    const native = background.loadComplete;
+    if (typeof native !== 'function') return;
+    background.loadComplete = function (this: UnknownRecord, ...args: unknown[]) {
+      const result = (native as PatchableFunction).apply(this, args);
+      fitPreview(item);
+      return result;
+    };
+    background.__xcFavoriteFitHooked = true;
+  }
+
+  /** 同一轮里游戏还可能稍后再改缩放，下一拍再铺一次。 */
+  function scheduleFitPreview(item: UnknownRecord): void {
+    const token = (Number(item.__xcPreviewFitToken) || 0) + 1;
+    item.__xcPreviewFitToken = token;
+    options.globalObject.setTimeout(() => {
+      if (item.__xcPreviewFitToken !== token || item.destroyed === true) return;
+      fitPreview(item);
+    }, 0);
   }
 
   function armPreview(item: UnknownRecord): void {
@@ -343,7 +420,7 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
   }
 
   function onPreviewLoaded(this: UnknownRecord): void {
-    cropPreview(this);
+    fitPreview(this);
   }
 
   /** 纹理被回收后重新加载。 */
@@ -403,17 +480,58 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     if (typeof nativeUpdate === 'function') {
       item.updateUI = function (this: UnknownRecord, ...args: unknown[]) {
         const background = asRecord(this.bg);
-        // 原生格子在 Draw 时才创建 bg 等节点。缓存缩略图可同步返回，未绘制时只保留 data，
-        // 等游戏 Draw 后再更新，避免首次有图、再次切页却因空节点异常中断整张列表。
-        if (this.destroyed === true || this.Drawed === false || !this.data || !background) return;
+        // 节点还没建出来时不能调原生更新，空节点会把后面的格子整批打断。
+        // 绘制标记后来会被清掉，但图片节点还在，这时仍然要贴图，不能因为没在绘制就丢掉。
+        if (this.destroyed === true || !this.data || !background) {
+          this.__xcFavoriteUiPending = true;
+          return;
+        }
+        this.__xcFavoriteUiPending = false;
+        rememberPreviewSlot(background);
         patchFavoriteBgLoadImageForDataUrl(background, favoriteThumbLayaLike());
-        armPreview(this);
-        callMethod(background, 'size', PREVIEW_WIDTH, PREVIEW_HEIGHT);
+        hookPreviewLoadComplete(this, background);
+        // 先清掉游戏原来的裁剪。铺满后的中心裁剪在这次更新结束时再写上。
         background.scrollRect = null;
-        const result = (nativeUpdate as PatchableFunction).apply(this, args);
+        let result: unknown;
+        try {
+          result = (nativeUpdate as PatchableFunction).apply(this, args);
+        } catch (error) {
+          // 单格贴图失败不能中断整张列表，下一轮绘制还会再试。
+          this.__xcFavoriteUiPending = true;
+          skinTrace('favorite-thumb-failed', { error: String(error) });
+          return;
+        }
+        // 原生更新会把自己的加载回调注册在后面，所以要等它注册完再听，才能后执行。
+        armPreview(this);
         background.visible = true;
+        fitPreview(this);
+        scheduleFitPreview(this);
         raiseDeleteButton(this);
         return result;
+      };
+    }
+    const nativeDraw = item.Draw;
+    if (typeof nativeDraw === 'function' && typeof item.updateUI === 'function') {
+      let drawing = false;
+      let flushing = false;
+      item.Draw = function (this: UnknownRecord, ...args: unknown[]) {
+        if (drawing) return (nativeDraw as PatchableFunction).apply(this, args);
+        drawing = true;
+        try {
+          return (nativeDraw as PatchableFunction).apply(this, args);
+        } finally {
+          drawing = false;
+          // 绘制过程中节点才建好。之前被推迟的贴图在这一拍补上，不用再等下一轮缩略图。
+          // 补图时如果游戏又来绘制，不能再进一次，否则会来回调用。
+          if (!flushing && this.__xcFavoriteUiPending === true) {
+            flushing = true;
+            try {
+              callMethod(this, 'updateUI');
+            } finally {
+              flushing = false;
+            }
+          }
+        }
       };
     }
     const nativeDestroy = item.destroy;
@@ -740,26 +858,65 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     }
   }
 
+  function themeWallpaperItems(menu: UnknownRecord): UnknownRecord[] {
+    return (Array.isArray(menu.wallPaperItems) ? menu.wallPaperItems as unknown[] : [])
+      .map(asRecord)
+      .filter((item): item is UnknownRecord => item !== null);
+  }
+
+  /** 小抄列表盖上来之前先记下官方格子和静态皮肤面板的显隐，关掉小抄页才能点回去设背景。 */
+  function hideOfficialListsForFavorites(menu: UnknownRecord): void {
+    const state = stateOf(menu);
+    for (const item of themeWallpaperItems(menu)) {
+      rememberWallpaperItemVisible(item);
+      item.visible = false;
+    }
+    const nativePanel = asRecord(menu.panel);
+    if (nativePanel && nativePanel !== state.panel) {
+      state.nativePanelWasVisible = nativePanel.visible !== false;
+      nativePanel.visible = false;
+    }
+    const noSkin = asRecord(menu.noSkinWallSpr);
+    if (noSkin) {
+      state.noSkinWasVisible = noSkin.visible !== false;
+      noSkin.visible = false;
+    }
+    state.officialListsHidden = true;
+  }
+
+  /** 收起小抄列表时把官方格子还成盖住之前的样子。折叠着的「查看更多」格子继续藏着。 */
+  function restoreOfficialListsAfterFavorites(menu: UnknownRecord): void {
+    const state = stateOf(menu);
+    if (!state.officialListsHidden) return;
+    for (const item of themeWallpaperItems(menu)) {
+      if (item.destroyed === true) continue;
+      restoreWallpaperItemVisible(item);
+    }
+    const nativePanel = asRecord(menu.panel);
+    if (state.nativePanelWasVisible && nativePanel && nativePanel !== state.panel) nativePanel.visible = true;
+    state.nativePanelWasVisible = false;
+    const noSkin = asRecord(menu.noSkinWallSpr);
+    if (state.noSkinWasVisible && noSkin) noSkin.visible = true;
+    state.noSkinWasVisible = false;
+    // 动态列表先保持藏起。切回动态页时由页签处理或 restoreLiveList 再打开，避免盖住主题格子。
+    state.hiddenLivePanel = undefined;
+    state.officialListsHidden = false;
+  }
+
   /** 显示或隐藏收藏面板。 */
   function showPanel(menu: UnknownRecord, show: boolean, restoreLoadMore = true): boolean {
     const state = stateOf(menu);
     if (!show) {
       if (restoreLoadMore) toggleLoadMore(menu, false);
       if (state.panel && state.panel !== menu.panel) state.panel.visible = false;
+      restoreOfficialListsAfterFavorites(menu);
       return true;
     }
     hideLiveList(menu);
     toggleLoadMore(menu, true);
     layoutAsSkinTab(menu);
-    (Array.isArray(menu.wallPaperItems) ? menu.wallPaperItems as unknown[] : []).forEach((item) => {
-      const record = asRecord(item);
-      if (record) record.visible = false;
-    });
+    hideOfficialListsForFavorites(menu);
     rememberConstructors(menu);
-    const nativePanel = asRecord(menu.panel);
-    if (nativePanel) nativePanel.visible = false;
-    const noSkin = asRecord(menu.noSkinWallSpr);
-    if (noSkin && nativePanel) noSkin.visible = false;
     const panel = ensurePanel(menu);
     if (!panel) return false;
     panel.visible = true;
@@ -996,19 +1153,29 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
 
   /** 游戏自己排完页签后，再把四个页签拉回同一行均分。 */
   function bindEqualTabLayout(menu: UnknownRecord, group: UnknownRecord, buttons: UnknownRecord[], rowWidth: number): void {
+    let resettingTabs = false;
     for (const methodName of ['layout', 'LayoutBtn'] as const) {
       if (typeof group[methodName] !== 'function' || patcher.isWrapped(group, methodName)) continue;
       patcher.wrap(group, methodName, (original) => function (this: UnknownRecord, ...args: unknown[]) {
+        if (resettingTabs) return original.apply(this, args);
         const live = buttons.filter((button) => button.destroyed !== true && button._destroyed !== true);
         clearTabGap(this);
         if (rowWidth > 0 && live.length > 0 && 'btnWidth' in this) {
           this.btnWidth = Math.floor(rowWidth / live.length);
         }
         const result = original.apply(this, args);
-        if (this === group) {
-          if (wantsFavoritesTab(group) && !keptFavoritesTab(group)) ensureTab(menu);
-          else holdFavoritesTab(group, buttons);
-          shareTabRow(group, buttons, rowWidth);
+        if (this !== group) return result;
+        if (wantsFavoritesTab(group) && !keptFavoritesTab(group)) ensureTab(menu);
+        else holdFavoritesTab(group, buttons);
+        shareTabRow(group, buttons, rowWidth);
+        // 小抄页摘掉之后，游戏这次排版会把剩下三页挤出面板，排完按原位置收回来。
+        if (!wantsFavoritesTab(group) && typeof menu.onResetTabPos === 'function') {
+          resettingTabs = true;
+          try {
+            callMethod(menu, 'onResetTabPos');
+          } finally {
+            resettingTabs = false;
+          }
         }
         return result;
       });
@@ -1151,9 +1318,21 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
   }
 
   function detach(menu: UnknownRecord): void {
+    // 没挂过小抄页签的菜单没有被改过，不能在这里重排游戏原生页签或清列表。
+    if (!menus.has(menu)) return;
     const group = resolveWallPaperTabGroup(menu);
-    if (isSelected(menu)) callMethod(group, 'SelectTab', 0);
+    const leavingFavorites = isSelected(menu);
+    if (leavingFavorites) callMethod(group, 'SelectTab', 0);
     showPanel(menu, false);
+    // 关掉小抄页签时选中值已经回到主题页，静态皮肤和动态皮肤面板不能跟着一起露出来。
+    if (leavingFavorites) {
+      const nativePanel = asRecord(menu.panel);
+      if (nativePanel) nativePanel.visible = false;
+      const live = asRecord(menu[WALLPAPER_LIVE_PANEL_KEY]);
+      if (live) live.visible = false;
+      const noSkin = asRecord(menu.noSkinWallSpr);
+      if (noSkin) noSkin.visible = false;
+    }
     const state = stateOf(menu);
     if (state.tabBound) {
       const eventName = state.tabEvent || String(asRecord(group?.constructor)?.TAP_CLICKED || 'TAP_CLICKED');
@@ -1169,13 +1348,13 @@ export function createFavoritesTab(options: FavoritesTabOptions): FavoritesTab {
     if (group && buttons) {
       group[TAB_DETACHED_KEY] = true;
       delete group[TAB_KEEP_KEY];
-      restoreNativeTabWidths(menu, group, buttons);
       for (let index = buttons.length - 1; index >= 0; index -= 1) {
         if (!asRecord(buttons[index])?.[TAB_MARKER]) continue;
         callMethod(buttons.splice(index, 1)[0], 'destroy', true);
       }
-      callMethod(group, 'layout');
-      callMethod(group, 'LayoutBtn');
+      // 先摘掉小抄页再均分剩下三页。这里不能调 layout：loadMore 之后再排版会把页签挤出面板。
+      restoreNativeTabWidths(menu, group, buttons);
+      ensureWallPaperMainTabsVisible(menu);
     }
     if (state.panel && state.panel !== menu.panel) callMethod(state.panel, 'destroy', true);
     states.delete(menu);

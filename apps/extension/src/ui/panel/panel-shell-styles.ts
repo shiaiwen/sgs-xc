@@ -53,6 +53,12 @@ html.xiaochao-game-viewport--docked #GameDiv {
   box-sizing: border-box !important;
 }
 #createIframe.createIframe {
+  --xc-panel-surface: #23201d;
+  --xc-card-surface: rgba(22, 20, 18, .82);
+  --xc-tab-active: #49423b;
+  --xc-tab-border: #a69e8f;
+  --xc-tab-text: #e6d9a4;
+  --xc-font-tab: "KaiTi", "STKaiti", "SimSun", serif;
   --xc-font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
   position: fixed !important;
   left: var(--xc-panel-left, auto) !important;
@@ -71,7 +77,9 @@ html.xiaochao-game-viewport--docked #GameDiv {
   box-sizing: border-box;
   overflow: hidden;
   color: #f2de9c;
-  background: rgb(35, 32, 29);
+  background: var(--xc-panel-surface);
+  border: 1px solid rgba(164, 152, 125, .5);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .4), 0 3px 12px rgba(0, 0, 0, .3);
   border-radius: 8px;
   clip-path: inset(0 round 8px);
   user-select: none;
@@ -116,18 +124,28 @@ html.xiaochao-game-viewport--docked #GameDiv {
   opacity: .96;
 }
 #createIframe .xc-frame-header {
-  min-height: 44px;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 4px;
   margin: 0;
   display: flex;
   align-items: center;
+  background: #211e1a;
+  border-bottom: 1px solid rgba(166, 158, 143, .12);
+  font-family: var(--xc-font-ui);
   cursor: grab;
   touch-action: none;
   pointer-events: auto;
 }
 #createIframe.xiaochao-panel--collapsed .xc-frame-header {
   flex: 1 1 auto;
+  height: auto;
   min-height: 0;
   padding: 0 3px 0 8px;
+  background: transparent;
+  border-bottom: 0;
 }
 #createIframe.xiaochao-panel--collapsed .xc-frame-toggle {
   width: 18px;
@@ -258,14 +276,16 @@ html.xiaochao-game-viewport--docked #GameDiv {
 }
 #createIframe .xc-frame-toggle {
   position: relative;
-  width: 26px;
-  height: 26px;
-  margin: 1px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  margin: 0 1px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
-  color: #f2de9c;
+  color: #bfb49b;
   cursor: pointer;
   pointer-events: auto;
 }
@@ -284,10 +304,10 @@ html.xiaochao-game-viewport--docked #GameDiv {
 }
 #createIframe .xc-frame-toggle__arrow {
   position: absolute;
-  width: 7px;
-  height: 7px;
-  border-top: 2px solid currentColor;
-  border-right: 2px solid currentColor;
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
   box-sizing: border-box;
   transition: left .18s ease, right .18s ease, top .18s ease, bottom .18s ease, transform .18s ease;
 }
@@ -298,37 +318,52 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xiaochao-panel__tabs {
   display: flex;
   flex-wrap: nowrap;
-  gap: 6px;
-  padding: 4px 8px 6px;
-  background: linear-gradient(180deg, #2a241f 0%, #1a1714 100%);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, .22);
+  padding: 0 8px;
+  background: #211e1a;
   pointer-events: auto;
 }
+#createIframe .xiaochao-panel__tab-group {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border-bottom: 1px solid rgba(166, 158, 143, .16);
+}
 #createIframe .xiaochao-panel__tabs .xc-main-tab {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   margin: 0;
-  padding: 5px 4px;
-  border: 1px solid rgba(242, 222, 156, .16);
-  border-radius: 6px;
-  background: rgba(30, 26, 22, .72);
-  color: #a09080;
+  box-sizing: border-box;
+  height: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: #a99f8b;
+  font-family: var(--xc-font-ui);
   font-size: 12px;
+  text-shadow: none;
   line-height: 1.2;
   text-align: center;
   cursor: pointer;
 }
 #createIframe .xiaochao-panel__tabs .xc-main-tab:hover {
-  border-color: rgba(242, 222, 156, .32);
-  background: rgba(55, 40, 32, .82);
+  background: rgba(242, 222, 156, .04);
   color: #f2de9c;
 }
 #createIframe .xiaochao-panel__tabs .xc-main-tab.active {
-  border-color: rgba(242, 222, 156, .52);
-  background: linear-gradient(180deg, #3d342c 0%, #2f2822 100%);
-  box-shadow: inset 0 1px 0 rgba(242, 222, 156, .14), 0 0 0 1px rgba(242, 222, 156, .08);
-  color: #f2de9c;
-  font-weight: 700;
+  border-bottom-color: #c8ae72;
+  background: rgba(242, 222, 156, .05);
+  box-shadow: none;
+  color: var(--xc-tab-text);
+  font-weight: 400;
+}
+#createIframe .xiaochao-panel__tabs .xc-main-tab:focus-visible {
+  outline: 2px solid #d7b66b;
+  outline-offset: 2px;
 }
 #createIframe .xiaochao-panel__tabs .xc-main-tab--update {
   position: relative;
@@ -355,7 +390,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
-  background: #23201d;
+  background: transparent;
   pointer-events: auto;
 }
 #createIframe .xiaochao-panel__content::-webkit-scrollbar { width: 0; height: 0; display: none; }
@@ -369,10 +404,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
   border: 1px solid rgba(242, 222, 156, .22);
   border-radius: 8px;
   overflow: hidden;
-  background:
-    linear-gradient(145deg, rgba(242, 222, 156, .04), transparent 38%),
-    rgba(22, 20, 18, .82);
-  box-shadow: inset 0 1px rgba(255, 242, 198, .05), 0 2px 8px rgba(0, 0, 0, .14);
+  background: var(--xc-card-surface);
+  box-shadow: none;
 }
 #createIframe .xiaochao-cards-pane .xiaochao-settings-section__header {
   margin: 0;
@@ -380,7 +413,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
   border-left: none;
   border-bottom: 1px solid rgba(242, 222, 156, .1);
   border-radius: 0;
-  background: linear-gradient(90deg, rgba(117, 84, 38, .26), transparent 76%);
+  background: rgba(117, 84, 38, .16);
 }
 #createIframe .xiaochao-cards-pane .xiaochao-settings-section__body {
   border: none;
@@ -396,36 +429,40 @@ html.xiaochao-game-viewport--docked #GameDiv {
   padding: 6px 8px 8px;
   box-sizing: border-box;
 }
-#createIframe .xiaochao-others-entry .xiaochao-shanhetu-section {
+#createIframe .xiaochao-others-entry .xiaochao-others-settings-section {
   margin: 0 0 8px;
   border: 1px solid rgba(242, 222, 156, .22);
   border-radius: 8px;
   overflow: hidden;
-  background:
-    linear-gradient(145deg, rgba(242, 222, 156, .04), transparent 38%),
-    rgba(22, 20, 18, .82);
-  box-shadow: inset 0 1px rgba(255, 242, 198, .05), 0 2px 8px rgba(0, 0, 0, .14);
+  background: var(--xc-card-surface);
+  box-shadow: none;
 }
-#createIframe .xiaochao-others-entry .xiaochao-shanhetu-section .xiaochao-settings-section__header {
+#createIframe .xiaochao-others-entry .xiaochao-others-settings-section .xiaochao-settings-section__header {
+  min-height: 36px;
+  gap: 6px;
   margin: 0;
-  padding: 6px 10px 4px;
+  padding: 6px 10px;
   border-left: none;
   border-bottom: 1px solid rgba(242, 222, 156, .1);
   border-radius: 0;
-  background: linear-gradient(90deg, rgba(117, 84, 38, .26), transparent 76%);
+  background: rgba(117, 84, 38, .16);
 }
-#createIframe .xiaochao-others-entry .xiaochao-shanhetu-section .xiaochao-settings-section__body {
+#createIframe .xiaochao-others-settings-section .xiaochao-settings-section__header > .xiaochao-block-switch__toggle {
+  flex: 0 0 52px;
+  margin-left: 0;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-settings-section .xiaochao-settings-section__body {
   border: none;
   border-radius: 0;
   box-shadow: none;
   background: transparent;
 }
 #createIframe .xiaochao-others-entry .xiaochao-shanhetu-shop-preview {
-  margin: 2px 8px 6px;
-  padding: 6px 6px 4px;
-  border: 1px solid rgba(242, 222, 156, .14);
-  border-radius: 6px;
-  background: rgba(0, 0, 0, .14);
+  margin: 0 10px 8px;
+  padding: 8px 0 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   box-sizing: border-box;
 }
 #createIframe .xiaochao-others-entry .xiaochao-shanhetu-shop-preview__title {
@@ -436,17 +473,58 @@ html.xiaochao-game-viewport--docked #GameDiv {
   letter-spacing: 0.06em;
   text-transform: none;
 }
-#createIframe .xiaochao-others-entry .xiaochao-shanhetu-shop-btn {
-  width: calc(100% - 16px);
-  min-height: 32px;
-  margin: 0 8px 8px;
-  border-radius: 6px;
+#createIframe .xiaochao-shanhetu-shop-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px 8px;
+}
+#createIframe .xiaochao-shanhetu-shop-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+#createIframe .xiaochao-shanhetu-shop-btn {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: auto;
+  min-height: 22px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid rgba(242, 222, 156, .35);
+  border-radius: 4px;
+  background: #30291f;
+  box-shadow: none;
+  color: #d6c59c;
+  font: inherit;
+  font-size: 10px;
+  line-height: 20px;
+  cursor: pointer;
+}
+#createIframe .xiaochao-shanhetu-shop-btn:hover {
+  border-color: rgba(242, 222, 156, .65);
+  background: #403425;
+  color: #f2de9c;
+}
+#createIframe .xiaochao-shanhetu-shop-btn:active {
+  background: #51412c;
+}
+#createIframe .xiaochao-shanhetu-shop-btn:focus-visible {
+  outline: 1px solid #d7b66b;
+  outline-offset: 3px;
 }
 #createIframe .xiaochao-others-entry__stack {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+#createIframe .xiaochao-others-entry__footer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(242, 222, 156, .1);
 }
 #createIframe .xiaochao-others-panel-card {
   box-sizing: border-box;
@@ -507,8 +585,11 @@ html.xiaochao-game-viewport--docked #GameDiv {
   stroke-linejoin: round;
 }
 #createIframe .xiaochao-others-panel-card--nav {
-  padding: 6px 8px 8px;
+  padding: 0;
   box-sizing: border-box;
+  border: none;
+  box-shadow: none;
+  background: transparent;
 }
 #createIframe .xiaochao-others-entry__nav-list {
   display: flex;
@@ -533,9 +614,10 @@ html.xiaochao-game-viewport--docked #GameDiv {
   padding: 0 8px 0 10px;
   justify-content: flex-start;
   gap: 8px;
-  border: 1px solid rgba(242, 222, 156, .2);
+  border: none;
   border-radius: 6px;
-  background: rgba(40, 34, 28, .72);
+  background: transparent;
+  box-shadow: none;
   font-size: 12px;
 }
 #createIframe .xiaochao-others-entry__nav-list .xiaochao-block-entry::after {
@@ -548,16 +630,16 @@ html.xiaochao-game-viewport--docked #GameDiv {
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__link--author-tip {
   width: 100%;
-  min-height: 34px;
+  min-height: 30px;
   margin: 0;
   padding: 0 12px;
   justify-content: center;
   gap: 8px;
-  border: 1px solid rgba(255, 150, 170, .42);
-  border-radius: 8px;
-  background: linear-gradient(180deg, rgba(255, 130, 150, .28), rgba(120, 48, 68, .22));
-  box-shadow: inset 0 1px rgba(255, 210, 220, .16);
-  color: #ffe8ec;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 140, 160, .1);
+  box-shadow: none;
+  color: #edb8c1;
   font-size: 12px;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset,
@@ -570,13 +652,11 @@ html.xiaochao-game-viewport--docked #GameDiv {
   box-shadow: none;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset {
-  min-height: 30px;
+  min-height: 26px;
   padding: 4px 8px;
   justify-content: center;
-  color: rgba(232, 196, 182, .9);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: rgba(214, 197, 156, .72);
+  font-size: 11px;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-seckill-entry {
   margin: 0;
@@ -611,15 +691,6 @@ html.xiaochao-game-viewport--docked #GameDiv {
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry {
   margin: 0;
-}
-#createIframe .xiaochao-settings-grid.xiaochao-shanhetu-switch-grid {
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 6px;
-  margin-bottom: 4px;
-  padding: 4px 6px;
-}
-#createIframe .xiaochao-shanhetu-switch-grid > .xiaochao-block-switch {
-  min-width: 0;
 }
 #createIframe .xiaochao-settings-grid.xiaochao-display-switch-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -663,10 +734,6 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xiaochao-display-switch-grid .xiaochao-block-switch__toggle {
   margin: 0 auto;
 }
-#createIframe .xiaochao-shanhetu-shop-btn {
-  width: calc(100% - 12px);
-  margin: 2px 6px 6px;
-}
 #createIframe .xiaochao-shanhetu-shop-preview {
   margin: 2px 6px 4px;
   padding: 0;
@@ -682,13 +749,14 @@ html.xiaochao-game-viewport--docked #GameDiv {
   line-height: 1.2;
 }
 #createIframe .xiaochao-shanhetu-shop-preview__empty {
-  margin: 0 2px 6px;
-  padding: 6px 8px;
+  margin: 0;
+  padding: 2px 0;
   color: #9a8f7c;
-  font-size: 11px;
-  line-height: 1.45;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.18);
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /*
  * 接缝：只用 grid gap 露一次底色，禁止每格四边 border（会双线）。
@@ -799,31 +867,35 @@ html.xiaochao-game-viewport--docked #GameDiv {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  margin: 0 3px;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  margin: 0 1px;
   padding: 0;
-  border: 1px solid #8a7650;
+  border: 1px solid transparent;
   border-radius: 4px;
-  background: #30271c;
-  color: #f2de9c;
+  background: transparent;
+  color: #bfb49b;
   cursor: pointer;
 }
 #createIframe .xc-frame-dock-button__icon {
-  font-family: 'xc-alibaba-iconfont';
-  font-size: 20px;
-  font-style: normal;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-}
-#createIframe .xc-frame-dock-button__icon--right::before {
-  content: '\\e720';
-}
-#createIframe .xc-frame-dock-button__icon--left::before {
-  content: '\\e71f';
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 #createIframe .xc-frame-dock-button:hover {
-  background: #4a3b26;
+  color: #fff1bd;
+  background: rgba(242, 222, 156, .1);
+  border-color: rgba(242, 222, 156, .2);
+}
+#createIframe .xc-frame-toggle:focus-visible,
+#createIframe .xc-frame-dock-button:focus-visible {
+  outline: 1px solid #c8ae72;
+  outline-offset: 1px;
 }
 .xiaochao-tooltip {
   position: fixed;
@@ -1273,13 +1345,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
   letter-spacing: 0.05em;
 }
 .xiaochao-skin-background-dialog .xiaochao-skin-background-switch-grid {
-  gap: 2px 2px;
-}
-.xiaochao-skin-background-dialog .xiaochao-skin-background-group--skin .xiaochao-skin-background-switch-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.xiaochao-skin-background-dialog .xiaochao-skin-background-group--background .xiaochao-skin-background-switch-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px 2px;
 }
 .xiaochao-skin-background-dialog .xiaochao-display-switch-grid .xiaochao-block-switch {
   padding: 0;
@@ -1780,18 +1847,18 @@ html.xiaochao-game-viewport--docked #GameDiv {
   color: #f2de9c;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__link--author-tip:hover {
-  border-color: rgba(255, 170, 188, .62);
-  background: linear-gradient(180deg, rgba(255, 140, 160, .34), rgba(120, 48, 68, .28));
+  background: rgba(255, 140, 160, .18);
   color: #fff0f3;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__link--author-tip svg {
   width: 14px;
   height: 14px;
-  fill: #ff7a8a;
+  fill: #ed98aa;
   stroke: none;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset:hover {
-  color: #ffe3d4;
+  background: rgba(180, 70, 60, .12);
+  color: #ffb3b3;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row {
   display: block;
@@ -1806,8 +1873,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
   cursor: pointer;
 }
 #createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row__value {
-  color: #f2de9c;
-  font-weight: 600;
+  color: inherit;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   transition: color .15s ease;
 }

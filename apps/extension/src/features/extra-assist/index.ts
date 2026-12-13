@@ -8,9 +8,7 @@ export {
   type ExtraAssistControllerOptions
 } from './extra-assist-controller.ts';
 export {
-  AUTO_BOT_ENABLED_KEY,
   AUTO_HG_ENABLED_KEY,
-  AUTO_BOT_TOOLTIP,
   AUTO_HG_TOOLTIP,
 } from './extra-assist-settings.ts';
 export {

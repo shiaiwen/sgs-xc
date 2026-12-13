@@ -5,7 +5,7 @@
  */
 import { XIAOCHAO_PANEL_TABS } from './panel-model';
 
-defineProps({
+const props = defineProps({
   activeTabId: {
     type: String,
     required: true,
@@ -16,7 +16,23 @@ defineProps({
   },
 });
 
-defineEmits(['select']);
+const emit = defineEmits(['select']);
+
+function handleKeydown(event) {
+  const tabs = XIAOCHAO_PANEL_TABS;
+  const index = tabs.findIndex((tab) => tab.id === props.activeTabId);
+  let next;
+  switch (event.key) {
+    case 'ArrowRight': next = (index + 1) % tabs.length; break;
+    case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+    case 'Home': next = 0; break;
+    case 'End': next = tabs.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  emit('select', tabs[next].id);
+  event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next]?.focus();
+}
 </script>
 
 <template>
@@ -25,11 +41,15 @@ defineEmits(['select']);
     style="pointer-events: auto; flex: 0 0 auto"
     aria-label="小抄功能分类"
   >
+    <div class="xiaochao-panel__tab-group" role="tablist" aria-label="小抄功能分类">
     <button
       v-for="tab in XIAOCHAO_PANEL_TABS"
       :key="tab.id"
       type="button"
       role="tab"
+      :id="`xiaochao-main-tab-${tab.id}`"
+      :aria-controls="`xiaochao-main-panel-${tab.id}`"
+      :tabindex="tab.id === activeTabId ? 0 : -1"
       class="xc-main-tab"
       :aria-selected="tab.id === activeTabId"
       :class="{
@@ -37,8 +57,10 @@ defineEmits(['select']);
         'xc-main-tab--update': tab.id === 'others' && othersHasUpdate
       }"
       @click="$emit('select', tab.id)"
+      @keydown="handleKeydown"
     >
       {{ tab.label }}
     </button>
+    </div>
   </nav>
 </template>

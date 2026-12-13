@@ -6,7 +6,7 @@ export const DOCK_COLLAPSED_PANEL_HEIGHT = 26;
 
 /** 展开时保留两列设置所需的空间。 */
 export const EXPANDED_PANEL_MIN_WIDTH = 220;
-export const EXPANDED_PANEL_MAX_WIDTH = 340;
+export const EXPANDED_PANEL_MAX_WIDTH = 260;
 
 /** 贴边展开的侧栏至少这么宽，才拿来让出游戏区域。更窄的是折叠过渡帧。 */
 export const DOCK_EXPANDED_RESERVE_MIN_WIDTH = 160;

@@ -1,61 +1,72 @@
-/**
- * 自动托管总控：按轮询驱动大厅/房间/对局流程，并改写部分协议以配合托管。
- *
- * 依赖配置项 assist.autoBotEnabled / 百胜 / 酒馆目标；与自动换将（auto-hg）互斥协调。
- * filterMessage 供消息源在游戏处理前改写 payload。
- */
-
+/** 普通挂机：新开关驱动大厅、牌桌、选将和出牌；按本人胜利结算累计日目标。 */
 import type { XiaochaoConfigStore } from '../../config/config-store.ts';
-import {
-  createLayaObjectLocator,
-  type LayaObjectLocator,
-  type LayaRuntimeWindow
-} from '../../adapters/laya-object-locator.ts';
+import { NO_CONFIG_ACCOUNT } from '../../config/config-storage.ts';
+import { CONFIG_ACCOUNT_SYNC_EVENT } from '../../config/config-store.ts';
+import { createLayaObjectLocator, type LayaObjectLocator, type LayaRuntimeWindow } from '../../adapters/laya-object-locator.ts';
 import type { GameEventBus } from '../../runtime/game-event-bus.ts';
-import { accountScopedStorageKey } from '../skin-background/skin-runtime.ts';
 import {
-  AUTO_BOT_ENABLED_KEY,
-  AUTO_BOT_TAVERN_TARGET_KEY,
-  AUTO_HG_ENABLED_KEY,
-  BAI_SHENG_ENABLED_KEY
-} from '../extra-assist/extra-assist-settings.ts';
+  AUTO_BOT_ENABLED_KEY, AUTO_BOT_MODE_KEY, AUTO_BOT_TARGET_MINUTES_KEY,
+  AUTO_BOT_DAILY_PROGRESS_KEY, AUTO_BOT_POLL_MS, AUTO_BOT_HALL_MS,
+  AUTO_BOT_TABLE_MS, AUTO_BOT_PROGRESS_MS, AUTO_BOT_STATUS_PUBLISH_MS,
+  AUTO_BOT_EXTRA_WINDOWS_MS, AUTO_BOT_PROGRESS_REQUEST_MS, AUTO_BOT_SETTLEMENT_STUCK_MS,
+  AUTO_BOT_SECONDS_PER_MINUTE, AUTO_BOT_WATCHDOG_MS, AUTO_BOT_ONLINE_STATUS_STATE_ID,
+  AUTO_BOT_HUANG_GAI_SPEED_KEY, AUTO_BOT_HUANGGAI_GENERAL_ID,
+  AUTO_BOT_MODE_FLAG_HUANG_GAI, AUTO_BOT_MODE_FLAG_NORMAL,
+  AUTO_BOT_DEGRADED_TRUSTEE_STATE,
+  AUTO_BOT_TRUSTEE_COOLDOWN_MS, AUTO_BOT_CREATE_WINDOW_POLL_MS, AUTO_BOT_CREATE_WINDOW_WAIT_MS,
+  AUTO_BOT_WINDOW_SCAN_MS, AUTO_BOT_GENERAL_SCAN_MS
+} from '../../const/auto-bot.ts';
 import { RESTART_DELAY_MS } from '../auto-hg/auto-hg-actions.ts';
+import { locateTableScene, readSelfUserId } from '../auto-hg/auto-hg-runtime.ts';
 import { locateGameScene } from '../seat-display/game-scene-locator.ts';
-import { DEAL_INTERVAL_MS } from './auto-bot-actions.ts';
-import { tryBaiShengDianjiang, readAchList, unfinishedBaiShengIds } from './auto-bot-baisheng.ts';
-import { leaveGameAfterDeath, readSeatAiFlags, readSelfSeatId, shouldLeaveAfterDeath } from './auto-bot-leave.ts';
-import { emptyRoomSession, runAutoBotHall, runAutoBotTable, type AutoBotRoomSession } from './auto-bot-rooms.ts';
-import { runAutoBotDeal, type AutoBotPlayContext } from './auto-bot-play.ts';
+import { isSelfOperationWindow } from './auto-bot-actions.ts';
+import { readSelfSeatId } from './auto-bot-leave.ts';
+import { emptyRoomSession, runAutoBotHall, runAutoBotTable, sceneSwitchPending } from './auto-bot-rooms.ts';
+import { createAutoBotPlayContext, runAutoBotDeal, type AutoBotPlayContext } from './auto-bot-play.ts';
+import { createAiHelpSettingsPatch } from './auto-bot-ai-help.ts';
+import { createRandomBaiShengRecord } from './auto-bot-random-baisheng.ts';
+import { createAutoBotWinTask, type AutoBotWinTaskStatus } from './auto-bot-win-task.ts';
+import type { CardConfigSource } from '../../adapters/card-config-source.ts';
+import { createAutoBotWatchdog, isConfirmedServerTrustee } from './auto-bot-watchdog.ts';
+import { createAutoBotUiHooks } from './auto-bot-ui-hooks.ts';
+import { everyInterval } from '../../runtime/shared-ticker.ts';
+import { autoBotDay, readAutoBotWinSeconds } from './auto-bot-progress.ts';
 import {
-  readTavernProgress,
-  requestTavernProgress,
-  tavernStatusText,
-  type TavernProgress
+  readTavernProgress, requestTavernProgress, formatTavernSeconds, isTavernTaskMessage, isTaskDataMessage,
+  AUTO_BOT_TAVERN_OPTIONS
 } from './auto-bot-tavern.ts';
 import {
   clickFirstGeneral,
+  clickRandomIncompleteGeneral,
+  clickPreferredGeneral,
   findGeneralWindows,
   handleExtraBotWindows,
-  handlePlayWindows
+  handlePlayWindows,
+  resetAutoBotWindowHooks
 } from './auto-bot-windows.ts';
 
 type UnknownRecord = Record<string, unknown>;
 
-const STATE_KEY = 'XC_AUTO_BOT_STATE';
-const SESSION_KEY = 'XC_AUTO_BOT_SESSION';
-const LEAVE_DELAY_MS = 5000;
-const TAVERN_POLL_MS = 5000;
+export type AutoBotPhase = 'off' | 'lobby' | 'table' | 'game' | 'settlement';
 
 export interface AutoBotStatus {
   tavernText: string;
   managedRoom: boolean;
   kind: number;
+  phase: AutoBotPhase;
+  phaseText: string;
+  enabled: boolean;
+  winSeconds: number;
+  targetMinutes: number | null;
+  stopPending: boolean;
+  winTask: AutoBotWinTaskStatus | null;
 }
 
 export interface AutoBotController {
   dispose(): void;
   filterMessage(payload: UnknownRecord, className: string): void;
   getStatus(): AutoBotStatus;
+  subscribe(listener: (status: AutoBotStatus) => void): () => void;
 }
 
 export interface AutoBotControllerOptions {
@@ -63,294 +74,754 @@ export interface AutoBotControllerOptions {
   locator?: LayaObjectLocator;
   gameEvents?: GameEventBus;
   pollIntervalMs?: number;
+  /** 颜色选项按牌面判断红黑；由启动层注入牌表读取。 */
+  isRedCard?: (cardId: number) => boolean | null;
+  cardConfigSource?: CardConfigSource;
 }
 
 function asRecord(value: unknown): UnknownRecord | null {
   return value && typeof value === 'object' ? value as UnknownRecord : null;
 }
 
-function persistEnabled(globalObject: LayaRuntimeWindow, enabled: boolean): void {
-  try {
-    const key = accountScopedStorageKey(STATE_KEY, globalObject.localStorage);
-    if (enabled) globalObject.localStorage?.setItem?.(key, '1');
-    else globalObject.localStorage?.removeItem?.(key);
-  } catch {
-    // 忽略异常
-  }
-}
-
-function sessionStorageKey(globalObject: LayaRuntimeWindow): string {
-  return accountScopedStorageKey(SESSION_KEY, globalObject.localStorage);
-}
-
-function persistSession(globalObject: LayaRuntimeWindow, session: AutoBotRoomSession): void {
-  try {
-    globalObject.localStorage?.setItem?.(sessionStorageKey(globalObject), JSON.stringify({
-      managedRoom: session.managedRoom,
-      kind: session.kind,
-      baiShengGeneralId: session.baiShengGeneralId,
-      aiPromptDone: session.aiPromptDone
-    }));
-  } catch {
-    // 忽略异常
-  }
-}
-
-function restoreSession(globalObject: LayaRuntimeWindow): AutoBotRoomSession {
-  const session = emptyRoomSession();
-  try {
-    const key = sessionStorageKey(globalObject);
-    const owned = globalObject.localStorage?.getItem?.(key);
-    const raw = owned ?? globalObject.localStorage?.getItem?.(SESSION_KEY);
-    if (!owned && raw) {
-      globalObject.localStorage?.setItem?.(key, raw);
-      globalObject.localStorage?.removeItem?.(SESSION_KEY);
-    }
-    if (!raw) return session;
-    const parsed = JSON.parse(raw) as Partial<AutoBotRoomSession>;
-    if (typeof parsed.managedRoom === 'boolean') session.managedRoom = parsed.managedRoom;
-    if (parsed.kind === 11 || parsed.kind === 28 || parsed.kind === 29 || parsed.kind === 1) {
-      session.kind = parsed.kind;
-    }
-    if (Number(parsed.baiShengGeneralId) > 0) session.baiShengGeneralId = Number(parsed.baiShengGeneralId);
-    if (parsed.aiPromptDone === true) session.aiPromptDone = true;
-  } catch {
-    // 忽略异常
-  }
-  return session;
-}
-
-/**
- * 自动挂机全套：建房/入座/开局、选将、出牌、窗口、酒馆目标、百胜点将、阵亡离场。
- * 托管出牌与桌上流程。不重包 ShowWindow，改为轮询窗口。
- * 盖主速刷开启时让出选将、出牌和房间流程。
- */
-/** 安装自动托管控制器；返回 dispose / filterMessage / getStatus。 */
-export function installAutoBotController(
-  configStore: XiaochaoConfigStore,
-  options: AutoBotControllerOptions = {}
-): AutoBotController {
+/** 停止、切模式、换账号时先清理旧轮次的延时动作和任务监听。 */
+export function installAutoBotController(configStore: XiaochaoConfigStore, options: AutoBotControllerOptions = {}): AutoBotController {
   const globalObject = options.globalObject ?? (window as LayaRuntimeWindow);
   const locator = options.locator ?? createLayaObjectLocator(globalObject);
-  const pollIntervalMs = options.pollIntervalMs ?? 400;
-  let disposed = false;
-  let enabled = configStore.get(AUTO_BOT_ENABLED_KEY) === true;
-  let baiSheng = configStore.get(BAI_SHENG_ENABLED_KEY) === true;
-  let tavernTarget = configStore.get(AUTO_BOT_TAVERN_TARGET_KEY);
-  let runId = 0;
-  let lastTableAt = 0;
-  let lastHallAt = 0;
-  let lastTavernAt = 0;
-  let tavernProgress: TavernProgress | null = null;
-  let session = restoreSession(globalObject);
-  let play: AutoBotPlayContext = { decision: null, mode: 'off' };
-  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const watchdog = createAutoBotWatchdog(locator);
+  /** 挂机期间强制打开官方小杀；停止后恢复玩家自己的设置。 */
+  const aiHelpSettings = createAiHelpSettingsPatch(locator, globalObject);
+  const randomBaiSheng = createRandomBaiShengRecord(locator, globalObject);
+  const winTask = createAutoBotWinTask({
+    locator, globalObject,
+    getMode: () => {
+      if (!enabled || configStore.get(AUTO_BOT_MODE_KEY) !== 'wins') return null;
+      const mode = configStore.get('autoBot.winMode');
+      return mode === 'directed' || mode === 'officer' ? mode : null;
+    },
+    getConfig: (mode) => options.cardConfigSource?.getAutoBotTaskData?.(mode) ?? null,
+    onOfficerUpdated: () => publishStatus(false),
+    getGeneralName: (id) => options.cardConfigSource?.getGeneralName(id) ?? null,
+    account: () => configStore.account(),
+    pause: () => configStore.set(AUTO_BOT_ENABLED_KEY, false)
+  });
+  const timers = new Set<number>();
   const cleanups: Array<() => void> = [];
+  const statusListeners = new Set<(status: AutoBotStatus) => void>();
+  let disposed = false;
+  let enabled = false;
+  let runId = 0;
+  let account = configStore.account();
+  let officerAccount = '';
+  let officerSettled = false;
+  let session = emptyRoomSession();
+  let play: AutoBotPlayContext = createAutoBotPlayContext();
+  let pollTimer: number | null = null;
+  let generalScanPending = false;
+  let stopWatchdog: (() => void) | null = null;
+  let stopPlayWindowPoll: (() => void) | null = null;
+  let dealScheduled = false;
+  let lastInOwnRound = false;
+  /** 上一次交还“离开/非可靠托管”的时间，冷却内不重复点。 */
+  let lastTrusteeRecoveryAt = 0;
+  let lastHallAt = 0;
+  let lastTableAt = 0;
+  let lastProgressAt = 0;
+  let lastExtraWindowsAt = 0;
+  let lastTavernRequestAt = 0;
+  let lastStatusAt = 0;
+  let lastStatusKey = '';
+  let resumeAt = 0;
+  let settlementSeen = false;
+  let settlementAt = 0;
+  /** 目标已达成，但还在对局中；结算后再真正关开关。 */
+  let stopPending = false;
+  let randomWinTask: AutoBotWinTaskStatus | null = null;
+  let lastTaskSelection = '';
+  let gameDay = autoBotDay(Date.now());
+  let gameWinBaseline = 0;
+  /** 任务数据日期；空串表示还没收到今天的任务回包，不能读缓存的旧进度。 */
+  let taskDataDay = '';
+  const uiHooks = createAutoBotUiHooks({
+    locator,
+    globalObject,
+    onEvaluate: () => scheduleDeal(),
+    // 已执行过推荐点击的代次不清标记，避免覆盖正在推进的多步选择；新代次才允许清理残留。
+    shouldClearSelfOperated: () => !play.decision?.lastOfficialActionAt
+  });
 
-  persistEnabled(globalObject, enabled);
-
-  cleanups.push(configStore.subscribe(AUTO_BOT_ENABLED_KEY, ({ value }) => {
-    enabled = value === true;
-    persistEnabled(globalObject, enabled);
-    bumpRun();
-    play = { decision: null, mode: 'off' };
-    if (!enabled) session = emptyRoomSession();
-    persistSession(globalObject, session);
-    if (enabled && !stopIfTavernDone()) scheduleTable(0);
-  }));
-  cleanups.push(configStore.subscribe(BAI_SHENG_ENABLED_KEY, ({ value }) => {
-    baiSheng = value === true;
-  }));
-  cleanups.push(configStore.subscribe(AUTO_BOT_TAVERN_TARGET_KEY, ({ value }) => {
-    tavernTarget = value;
-    refreshTavern(true);
-    if (enabled) stopIfTavernDone();
-  }));
-
-  if (options.gameEvents) {
-    cleanups.push(options.gameEvents.subscribe((event) => {
-      if (!enabled || disposed) return;
-      if (event.type === 'game-ended') {
-        play = { decision: null, mode: 'off' };
-        refreshTavern(true);
-        if (stopIfTavernDone()) return;
-        scheduleTable(RESTART_DELAY_MS);
-      }
-      if (event.type === 'player-died') {
-        const selfSeatId = readSelfSeatId(locator, globalObject);
-        if (!shouldLeaveAfterDeath({
-          deadSeatId: event.seatId,
-          selfSeatId,
-          seats: readSeatAiFlags(globalObject)
-        })) return;
-        later(() => leaveGameAfterDeath(locator, globalObject), LEAVE_DELAY_MS);
-      }
-    }));
+  /** 北京时间跨日后不沿用昨天的计数；账号隔离和持久化交给配置仓库。 */
+  function dailyProgress() {
+    const day = autoBotDay(Date.now());
+    const saved = configStore.get(AUTO_BOT_DAILY_PROGRESS_KEY);
+    return saved?.day === day ? saved : { day, winSeconds: 0 };
   }
 
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let dealTimer: ReturnType<typeof setInterval> | null = null;
-
-  function startAutoBotTimers(): void {
-    if (pollTimer == null) pollTimer = globalObject.setInterval?.(() => tick(), pollIntervalMs) ?? null;
-    if (dealTimer == null) dealTimer = globalObject.setInterval?.(() => deal(), DEAL_INTERVAL_MS) ?? null;
+  /** 当前是否在牌局场景；兼容 locator 和全局场景缓存两套定位方式。 */
+  function gameSceneRecord(): UnknownRecord | null {
+    return asRecord(locator.gameScene())
+      ?? asRecord(locateGameScene(globalObject))
+      ?? asRecord(asRecord(globalObject)?.gamescene);
   }
 
-  function stopAutoBotTimers(): void {
-    if (pollTimer != null) {
-      globalObject.clearInterval?.(pollTimer);
-      pollTimer = null;
+  function currentPhase(): AutoBotPhase {
+    if (!enabled || disposed) return 'off';
+    if (gameSceneRecord()) return settlementSeen ? 'settlement' : 'game';
+    if (locateTableScene(globalObject)) return 'table';
+    return 'lobby';
+  }
+
+  function phaseTextOf(phase: AutoBotPhase): string {
+    switch (phase) {
+      case 'settlement': return '等待结算';
+      case 'game':
+        if (play.modeFlag === AUTO_BOT_MODE_FLAG_HUANG_GAI || play.mode === 'huangGai') return '盖主速苦';
+        if (configStore.get(AUTO_BOT_MODE_KEY) === 'wins') return '刷胜场';
+        if (watchdog.status() === 'confirmed' || watchdog.status() === 'requested') return '托管中';
+        if ((play.decision?.fallbackLevel ?? 0) >= 1 || play.mode === 'local') return '本地安全兜底';
+        if (play.decision?.status === 'waiting-official') return '等待小杀推荐';
+        if (play.decision?.status === 'executing-official') return '执行小杀推荐';
+        return '对局小杀优先';
+      case 'table': return session.tableMessage || '牌桌准备中';
+      case 'lobby': return configStore.get(AUTO_BOT_MODE_KEY) === 'huangGai' ? '请进入大号创建的房间' : '大厅等待可挂机场景';
+      default: return '已停止';
     }
-    if (dealTimer != null) {
-      globalObject.clearInterval?.(dealTimer);
-      dealTimer = null;
+  }
+
+  function buildStatus(): AutoBotStatus {
+    const phase = currentPhase();
+    const progress = dailyProgress();
+    return {
+      tavernText: `今日胜利时长：${formatTavernSeconds(progress.winSeconds)}`,
+      managedRoom: session.managedRoom,
+      kind: session.kind,
+      phase,
+      phaseText: phaseTextOf(phase),
+      enabled,
+      winSeconds: progress.winSeconds,
+      targetMinutes: configStore.get(AUTO_BOT_TARGET_MINUTES_KEY),
+      stopPending,
+      winTask: configStore.get(AUTO_BOT_MODE_KEY) === 'wins'
+        ? configStore.get('autoBot.winMode') === 'random' ? randomWinTask
+          : configStore.get('autoBot.winMode') === 'officer' ? winTask.officerStatus : winTask.status
+        : null
+    };
+  }
+
+  function publishStatus(force = false): void {
+    const status = buildStatus();
+    const key = [
+      status.phase, status.phaseText, status.enabled ? 1 : 0, status.managedRoom ? 1 : 0, status.kind,
+      status.winSeconds, status.targetMinutes ?? '', status.stopPending ? 1 : 0,
+      JSON.stringify(status.winTask)
+    ].join('|');
+    if (!force && key === lastStatusKey) return;
+    lastStatusKey = key;
+    for (const listener of statusListeners) {
+      try { listener(status); } catch { /* 面板异常不影响挂机。 */ }
     }
   }
 
-  cleanups.push(configStore.subscribe(AUTO_BOT_ENABLED_KEY, ({ value }) => {
-    if (value === true) startAutoBotTimers();
-    else stopAutoBotTimers();
-  }));
-
-  if (enabled) startAutoBotTimers();
-  if (enabled && !stopIfTavernDone()) {
-    refreshTavern(true);
-    scheduleTable(0);
+  function publishStatusIfDue(now: number): void {
+    if (now - lastStatusAt < AUTO_BOT_STATUS_PUBLISH_MS) return;
+    lastStatusAt = now;
+    publishStatus(false);
   }
 
-  function bumpRun(): number {
+  /** 酒馆进度只补齐已知下限，封顶后不能覆盖自行累计的结算时长。 */
+  function refreshProgress(request: boolean): void {
+    if (configStore.get(AUTO_BOT_MODE_KEY) === 'wins' && configStore.get('autoBot.winMode') === 'officer') return;
+    const now = Date.now();
+    const progress = dailyProgress();
+    if (request || taskDataDay !== progress.day) {
+      if (request || now - lastTavernRequestAt >= AUTO_BOT_PROGRESS_REQUEST_MS) {
+        lastTavernRequestAt = now;
+        requestTavernProgress(locator);
+      }
+    }
+    // 跨日后任务管理器可能仍缓存昨天的完成状态，等新的酒馆任务回包再用它补齐进度。
+    const tavern = taskDataDay === progress.day ? readTavernProgress(locator, 'dailyWin') : null;
+    const winSeconds = Math.max(progress.winSeconds, tavern?.available ? tavern.current : 0);
+    const saved = configStore.get(AUTO_BOT_DAILY_PROGRESS_KEY);
+    if (saved?.day !== progress.day || saved.winSeconds !== winSeconds) {
+      configStore.set(AUTO_BOT_DAILY_PROGRESS_KEY, { day: progress.day, winSeconds });
+    }
+  }
+
+  function targetReached(): boolean {
+    if (configStore.get(AUTO_BOT_MODE_KEY) !== 'normal') return false;
+    const minutes = configStore.get(AUTO_BOT_TARGET_MINUTES_KEY);
+    return minutes !== null && dailyProgress().winSeconds >= minutes * AUTO_BOT_SECONDS_PER_MINUTE;
+  }
+
+  function stopAutoBot(): void {
+    if (configStore.get(AUTO_BOT_ENABLED_KEY)) configStore.set(AUTO_BOT_ENABLED_KEY, false);
+  }
+
+  /**
+   * 达标后先别在对局中途丢下当前局：标记 stopPending，等本局结算再关。
+   * 返回 true 表示这次真的关闭了开关；返回 false 可能只是延后停止。
+   */
+  function stopIfTargetDone(): boolean {
+    if (!targetReached()) {
+      // 跨日或账号切换后目标可能不再成立，顺手清掉上一轮留下的待停止标记。
+      stopPending = false;
+      return false;
+    }
+    if (!settlementSeen && gameSceneRecord()) {
+      stopPending = true;
+      return false;
+    }
+    stopPending = false;
+    stopAutoBot();
+    return true;
+  }
+
+  /** 实际清掉轮询和延时句柄，防止快速开关后旧选将、补人机动作复活。 */
+  function cancelRun(): void {
+    watchdog.forgetOwnership();
     runId += 1;
-    return runId;
+    generalScanPending = false;
+    dealScheduled = false;
+    lastInOwnRound = false;
+    lastTrusteeRecoveryAt = 0;
+    stopWatchdog?.();
+    stopWatchdog = null;
+    stopPlayWindowPoll?.();
+    stopPlayWindowPoll = null;
+    resetAutoBotWindowHooks();
+    uiHooks.unbind();
+    for (const timer of timers) globalObject.clearTimeout(timer);
+    timers.clear();
+    if (pollTimer !== null) globalObject.clearInterval(pollTimer);
+    pollTimer = null;
+    // 新局或重开都要恢复当前模式标记，不能让 beginGame 把盖主速苦重置成普通。
+    play = {
+      ...createAutoBotPlayContext(),
+      modeFlag: configStore.get(AUTO_BOT_MODE_KEY) === 'huangGai'
+        ? AUTO_BOT_MODE_FLAG_HUANG_GAI : AUTO_BOT_MODE_FLAG_NORMAL,
+      huangGaiSlow: configStore.get(AUTO_BOT_HUANG_GAI_SPEED_KEY) === 'slow'
+    };
   }
 
-  function stillRunning(expected: number): boolean {
-    return !disposed && enabled && runId === expected;
-  }
-
+  /** 延时动作绑定本轮账号和编号，配置切换后即使回调已排队也不能再操作。 */
   function later(callback: () => void, delay: number): void {
-    const expected = runId;
-    const timer = setTimeout(() => {
+    const expectedRun = runId;
+    const expectedAccount = account;
+    const timer = globalObject.setTimeout(() => {
       timers.delete(timer);
-      if (stillRunning(expected)) callback();
+      if (disposed || !enabled || runId !== expectedRun || configStore.account() !== expectedAccount) return;
+      callback();
     }, delay);
     timers.add(timer);
   }
 
-  function hgOwnsPlay(): boolean {
-    return configStore.get(AUTO_HG_ENABLED_KEY) === true;
+  /** 游戏事件与已发出动作后补一拍，合并调度；有反馈立即继续，无反馈仍由状态机限制重试。 */
+  function scheduleDeal(delay = 0): void {
+    if (dealScheduled || disposed || !enabled) return;
+    dealScheduled = true;
+    const expectedRun = runId;
+    const expectedAccount = account;
+    const timer = globalObject.setTimeout(() => {
+      timers.delete(timer);
+      dealScheduled = false;
+      if (disposed || !enabled || runId !== expectedRun || configStore.account() !== expectedAccount) return;
+      deal();
+    }, delay);
+    timers.add(timer);
   }
 
-  function refreshTavern(request: boolean): void {
-    if (request) requestTavernProgress(locator);
-    tavernProgress = readTavernProgress(locator, tavernTarget);
+  function startTimers(): void {
+    if (pollTimer === null) {
+      pollTimer = globalObject.setInterval(tick, options.pollIntervalMs ?? AUTO_BOT_POLL_MS);
+    }
+    if (stopWatchdog === null) {
+      stopWatchdog = everyInterval('自动挂机对局看门狗', AUTO_BOT_WATCHDOG_MS, () => {
+        if (disposed || !enabled || configStore.account() !== account || !gameSceneRecord()) return;
+        uiHooks.bind();
+        deal();
+      }, {}, globalObject);
+    }
+    if (stopPlayWindowPoll === null) {
+      // 窗口扫描只处理局内弹窗；出牌本身由对局看门狗和游戏事件驱动，避免同一推荐被高频重复点击。
+      stopPlayWindowPoll = everyInterval('自动挂机出牌窗口', AUTO_BOT_WINDOW_SCAN_MS, () => {
+        if (disposed || !enabled || configStore.account() !== account) return;
+        if (!gameSceneRecord() || sceneSwitchPending(globalObject)) return;
+        const context = locator.gameContext();
+        const scene = gameSceneRecord();
+        const self = asRecord(scene?.SelfSeatUi) ?? asRecord(scene?.selfSeatUi);
+        const seat = asRecord(self?.seat) ?? asRecord(context?.SelfSeat);
+        if (watchdog.status() === 'requested' || isConfirmedServerTrustee(seat)) return;
+        if (handlePlayWindows(locator, globalObject, () => scheduleDeal())) watchdog.tick(Date.now());
+      }, {}, globalObject);
+    }
+    uiHooks.bind();
   }
 
-  function stopIfTavernDone(): boolean {
-    if (tavernTarget === 'none') return false;
-    const progress = tavernProgress ?? readTavernProgress(locator, tavernTarget);
-    tavernProgress = progress;
-    if (!progress?.available || !progress.completed) return false;
-    configStore.set(AUTO_BOT_ENABLED_KEY, false);
+  /** 开局/重连：撤销旧局动作，重新建立本局进度基线。 */
+  function resetSettlementForNewGame(): void {
+    officerSettled = false;
+    settlementSeen = false;
+    settlementAt = 0;
+    stopPending = false;
+    gameDay = autoBotDay(Date.now());
+    gameWinBaseline = dailyProgress().winSeconds;
+  }
+
+  function beginGame(): void {
+    cancelRun();
+    resetSettlementForNewGame();
+    resumeAt = 0;
+    refreshProgress(false);
+    if (enabled && !stopIfTargetDone()) {
+      startTimers();
+      scanOpeningGenerals();
+      scheduleDeal();
+    }
+    publishStatus(true);
+  }
+
+  /** 先停旧任务，再读取模式；新账号的同值开关也要重新建立账号边界。 */
+  function syncEnabled(): void {
+    const wasEnabled = enabled;
+    const accountChanged = account !== configStore.account();
+    cancelRun();
+    randomBaiSheng.reset();
+    stopPending = false;
+    if (account !== configStore.account()) {
+      account = configStore.account();
+      settlementSeen = false;
+      settlementAt = 0;
+      resumeAt = 0;
+      gameWinBaseline = dailyProgress().winSeconds;
+      gameDay = autoBotDay(Date.now());
+      // 换号后旧账号的任务缓存不再可信，等新账号任务回包再补进度。
+      taskDataDay = '';
+    }
+    const mode = configStore.get(AUTO_BOT_MODE_KEY);
+    const supported = mode === 'normal' || mode === 'huangGai' || mode === 'wins';
+    if (!disposed && !supported && configStore.get(AUTO_BOT_ENABLED_KEY)) {
+      configStore.set(AUTO_BOT_ENABLED_KEY, false);
+      aiHelpSettings.restore();
+      return;
+    }
+    enabled = !disposed && configStore.get(AUTO_BOT_ENABLED_KEY) && supported;
+    const taskSelection = JSON.stringify([mode, configStore.get('autoBot.winMode')]);
+    const preserveTaskStatus = !enabled && !accountChanged && taskSelection === lastTaskSelection;
+    winTask.reset(preserveTaskStatus);
+    const enteringOfficer = enabled && mode === 'wins' && configStore.get('autoBot.winMode') === 'officer'
+      && (!wasEnabled || accountChanged || taskSelection !== lastTaskSelection);
+    if (officerAccount !== account || enteringOfficer) {
+      officerAccount = account;
+      officerSettled = false;
+      if (account && account !== NO_CONFIG_ACCOUNT && options.cardConfigSource?.getAutoBotTaskData) winTask.refreshOfficer(enteringOfficer);
+      else winTask.clearOfficer();
+    }
+    if (!preserveTaskStatus) randomWinTask = null;
+    lastTaskSelection = taskSelection;
+    play = {
+      ...play,
+      modeFlag: mode === 'huangGai' ? AUTO_BOT_MODE_FLAG_HUANG_GAI : AUTO_BOT_MODE_FLAG_NORMAL,
+      huangGaiSlow: configStore.get(AUTO_BOT_HUANG_GAI_SPEED_KEY) === 'slow',
+      huangGaiBurn: false
+    };
+    if (enabled) aiHelpSettings.apply();
+    else aiHelpSettings.restore();
+    // 重新开启时不沿用上一轮的结算等待；牌局中途开启还要清掉上一局留下的结算标记。
+    if (enabled && !wasEnabled) {
+      resumeAt = 0;
+      settlementSeen = false;
+      settlementAt = 0;
+    }
+    session = emptyRoomSession();
+    lastHallAt = lastTableAt = lastProgressAt = lastExtraWindowsAt = 0;
+    if (!enabled) {
+      publishStatus(true);
+      return;
+    }
+    refreshProgress(true);
+    if (!stopIfTargetDone() && enabled) {
+      startTimers();
+      scheduleDeal();
+    }
+    publishStatus(true);
+  }
+
+  /** 原始结算与业务事件可能同时到达，一局只安排一次恢复，先等结算窗口处理完成。 */
+  function finishGame(): void {
+    if (settlementSeen) return;
+    winTask.settled();
+    if (!officerSettled && account && account !== NO_CONFIG_ACCOUNT && options.cardConfigSource?.getAutoBotTaskData) {
+      officerSettled = true;
+      winTask.refreshOfficer(enabled && configStore.get(AUTO_BOT_MODE_KEY) === 'wins' && configStore.get('autoBot.winMode') === 'officer');
+    }
+    settlementSeen = true;
+    settlementAt = Date.now();
+    if (configStore.get(AUTO_BOT_MODE_KEY) === 'wins' && configStore.get('autoBot.winMode') === 'random') {
+      randomBaiSheng.reset();
+    }
+    cancelRun();
+    resumeAt = settlementAt + RESTART_DELAY_MS;
+    refreshProgress(true);
+    stopPending = false;
+    if (enabled && !stopIfTargetDone()) startTimers();
+    publishStatus(true);
+  }
+
+  /** 新局已经出现操作窗但没收到 game-started 时，清掉卡住的结算标记并重新计基线。 */
+  function recoverSettlement(now: number): boolean {
+    if (!settlementSeen || now - settlementAt < AUTO_BOT_SETTLEMENT_STUCK_MS) return false;
+    const scene = gameSceneRecord();
+    const self = asRecord(scene?.SelfSeatUi) ?? asRecord(scene?.selfSeatUi);
+    if (!self) return false;
+    const context = locator.gameContext();
+    const seat = asRecord(self.seat) ?? asRecord(context?.SelfSeat);
+    const active = isSelfOperationWindow({
+      remainValue: self.RemainValue ?? self.remainValue,
+      inOwnRound: seat?.InOwnRound ?? seat?.inOwnRound,
+      lastProtocolAskTargetIsMe: context?.LastProtocolAskTargetIsMe ?? context?.lastProtocolAskTargetIsMe
+    });
+    if (!active) return false;
+    resetSettlementForNewGame();
+    resumeAt = 0;
+    publishStatus(true);
     return true;
   }
 
-  function scheduleTable(delay: number): void {
-    later(() => {
-      if (hgOwnsPlay()) return;
-      session = runAutoBotTable(locator, globalObject, session, {
-        baiSheng,
-        onBaiSheng: (scene, currentId) => tryBaiShengDianjiang(
-          locator,
-          scene,
-          unfinishedBaiShengIds(readAchList(globalObject), locator),
-          currentId
-        ),
-        schedule: later
-      });
-      persistSession(globalObject, session);
-    }, delay);
-  }
-
-  function tick(): void {
-    if (disposed || !enabled) return;
-    const now = Date.now();
-    if (now - lastTavernAt >= TAVERN_POLL_MS) {
-      lastTavernAt = now;
-      refreshTavern(false);
-      if (stopIfTavernDone()) return;
-    }
-    handleExtraBotWindows(locator, globalObject, session.kind);
-    if (hgOwnsPlay()) return;
-    for (const win of findGeneralWindows(locator)) {
-      if (Array.isArray(win.generalUis) && win.generalUis.length) clickFirstGeneral(win);
-    }
-    if (now - lastHallAt >= 2000) {
-      lastHallAt = now;
-      session = runAutoBotHall(locator, globalObject, session, now);
-      persistSession(globalObject, session);
-    }
-    if (now - lastTableAt >= 500) {
-      lastTableAt = now;
-      session = runAutoBotTable(locator, globalObject, session, {
-        baiSheng,
-        onBaiSheng: (scene, currentId) => tryBaiShengDianjiang(
-          locator,
-          scene,
-          unfinishedBaiShengIds(readAchList(globalObject), locator),
-          currentId
-        ),
-        schedule: later
-      });
-      persistSession(globalObject, session);
-    }
-  }
-
-  function deal(): void {
-    if (disposed || !enabled || hgOwnsPlay()) return;
-    handlePlayWindows(locator, globalObject);
-    play = runAutoBotDeal(locator, globalObject, play);
-    const scene = asRecord(locateGameScene(globalObject));
-    const self = asRecord(scene?.SelfSeatUi);
-    if (session.kind === 28 && self && typeof self.canHalfShow === 'function') {
-      try { if (self.canHalfShow()) self.onHalfShow?.(); } catch { /* ignore */ }
-    }
-  }
-
-  return {
-    filterMessage(payload, className) {
-      if (!enabled || disposed) return;
-      if (className === 'MsgGameOver') {
-        play = { decision: null, mode: 'off' };
-        refreshTavern(true);
-        later(() => {
-          if (stopIfTavernDone()) return;
-          scheduleTable(0);
-        }, RESTART_DELAY_MS);
+  function scanOpeningGenerals(): void {
+    if (generalScanPending || !enabled) return;
+    generalScanPending = true;
+    const deadline = Date.now() + 8000;
+    function scan(): void {
+      if (Date.now() < deadline && (sceneSwitchPending(globalObject) || !selectGenerals())) {
+        later(scan, AUTO_BOT_GENERAL_SCAN_MS);
         return;
       }
-      if (className === 'SmsgUpdateTaskProgressToClient' || className === 'decodeUserQuestInfoRep') {
-        refreshTavern(false);
-        stopIfTavernDone();
+      generalScanPending = false;
+    }
+    later(scan, AUTO_BOT_GENERAL_SCAN_MS);
+  }
+
+  function selectGenerals(): boolean {
+    const mode = configStore.get(AUTO_BOT_MODE_KEY);
+    const huangGai = mode === 'huangGai';
+    const wins = mode === 'wins';
+    const randomWins = wins && configStore.get('autoBot.winMode') === 'random';
+    if (wins && !randomWins && !winTask.generalId) return false;
+    let selectedAny = false;
+    for (const win of findGeneralWindows(locator)) {
+      if (!win.destroyed && win.visible !== false && Array.isArray(win.generalUis) && win.generalUis.length) {
+        let result: 'picked' | 'skipped' | 'missing';
+        if (huangGai) result = clickPreferredGeneral(win, AUTO_BOT_HUANGGAI_GENERAL_ID, later, () => !sceneSwitchPending(globalObject));
+        else if (randomWins) {
+          result = clickRandomIncompleteGeneral(win, randomBaiSheng.completedIds, later, () => !sceneSwitchPending(globalObject));
+          const selected = asRecord(win.__xcAutoBotRandomGeneralUi);
+          const info = asRecord(selected?.generalInfo) ?? asRecord(selected?.GeneralInfo) ?? asRecord(selected?.vo);
+          const id = Number(asRecord(selected?.Card)?.CardId ?? info?.itemId ?? info?.ItemID ?? info?.generalId ?? info?.GeneralID
+            ?? selected?.CardID ?? selected?.generalId ?? selected?.GeneralID);
+          if (Number.isSafeInteger(id) && id > 0) randomWinTask = {
+            message: randomBaiSheng.winCounts ? '随机百胜：身份场胜场' : '战绩未读全，使用普通选将',
+            generalId: id, generalName: options.cardConfigSource?.getGeneralName(id) || `武将 ${id}`,
+            current: randomBaiSheng.winCounts?.get(id) ?? null,
+            target: 100, remaining: null
+          };
+        }
+        else if (wins && winTask.generalId) result = clickPreferredGeneral(win, winTask.generalId, later, () => !sceneSwitchPending(globalObject), true);
+        else result = clickFirstGeneral(win, later, () => !sceneSwitchPending(globalObject));
+        if (result === 'picked') selectedAny = true;
       }
+    }
+    return selectedAny;
+  }
+
+  /** 大厅和房间独立节流；场景加载和结算等待都不做建房、开局和选将动作。 */
+  function tick(): void {
+    if (disposed || !enabled || configStore.account() !== account) return;
+    const now = Date.now();
+    const mode = configStore.get(AUTO_BOT_MODE_KEY);
+    const huangGai = mode === 'huangGai';
+    const wins = mode === 'wins';
+    const randomWins = wins && configStore.get('autoBot.winMode') === 'random';
+    if (randomWins) {
+      randomBaiSheng.tick();
+      if (!randomWinTask?.generalId) randomWinTask = {
+        message: randomBaiSheng.completedIds ? '战绩已读取，等待本局选将' : '正在读取身份场武将战绩',
+        generalId: null, generalName: '', current: null, target: 100, remaining: null
+      };
+    }
+    if (wins && !randomWins) winTask.tick();
+    if (now - lastProgressAt >= AUTO_BOT_PROGRESS_MS) {
+      lastProgressAt = now;
+      refreshProgress(false);
+      if (stopIfTargetDone()) {
+        publishStatus(true);
+        return;
+      }
+    }
+    // 目标已达成但还在对局中时等这局结束；已经离开牌局就立即停。
+    if (stopPending && !gameSceneRecord() && stopIfTargetDone()) {
+      publishStatus(true);
+      return;
+    }
+    publishStatusIfDue(now);
+    if (now < resumeAt) return;
+    if (sceneSwitchPending(globalObject)) return;
+    // 结算/MVP/金兰等非对局窗口晚一拍处理即可，减少每 400ms 的显示树扫描。
+    if (now - lastExtraWindowsAt >= AUTO_BOT_EXTRA_WINDOWS_MS) {
+      lastExtraWindowsAt = now;
+      handleExtraBotWindows(locator, globalObject, session.kind);
+    }
+    selectGenerals();
+    // 建房窗口通常在点开后的几百毫秒内出现；等窗口期间用短间隔补查，尽快点“确定”。
+    const waitingCreateWindow =
+      (session.createWindowAt > 0 && now - session.createWindowAt < AUTO_BOT_CREATE_WINDOW_WAIT_MS)
+      || (session.countryCreateAt > 0 && now - session.countryCreateAt < AUTO_BOT_CREATE_WINDOW_WAIT_MS);
+    if (now - lastHallAt >= (waitingCreateWindow ? AUTO_BOT_CREATE_WINDOW_POLL_MS : AUTO_BOT_HALL_MS)) {
+      lastHallAt = now;
+      session = runAutoBotHall(locator, globalObject, session, now, { huangGai, wins });
+    }
+    if (now - lastTableAt >= AUTO_BOT_TABLE_MS) {
+      lastTableAt = now;
+      const previousStart = session.lastStartAt;
+      session = runAutoBotTable(locator, globalObject, session, {
+        baiSheng: false, huangGai, wins, schedule: later,
+        prepareWin: wins && !randomWins ? () => {
+          const scene = locateTableScene(globalObject);
+          return !!scene && winTask.prepare(scene);
+        } : undefined
+      });
+      if (wins && session.lastStartAt !== previousStart) scanOpeningGenerals();
+    }
+  }
+
+  /** 结算后的旧牌桌还可能残留按钮，明确收到新局事件才恢复出牌。 */
+  function deal(): void {
+    if (disposed || !enabled || configStore.account() !== account) return;
+    if (sceneSwitchPending(globalObject)) return;
+    const scene = gameSceneRecord();
+    if (!scene) return;
+    // 设置对象在登录后才可用；进局后补一次，避免刚开始挂机时还没拿到 SettingManager。
+    aiHelpSettings.apply();
+    const now = Date.now();
+    if (settlementSeen && !recoverSettlement(now)) return;
+
+    // 部分包体的回合协议缺少座位号；用本人 InOwnRound 上升沿补足新回合识别和托管交还。
+    const self = asRecord(scene.SelfSeatUi) ?? asRecord(scene.selfSeatUi);
+    const seat = asRecord(self?.seat) ?? asRecord(locator.gameContext()?.SelfSeat);
+    const inOwnRound = (seat?.InOwnRound ?? seat?.inOwnRound) === true;
+    if (inOwnRound && !lastInOwnRound) {
+      watchdog.releaseOnSelfTurn();
+      watchdog.reset();
+      play = { ...play, decision: null, phase: 0, proactiveSkillTurn: -1 };
+    }
+    lastInOwnRound = inOwnRound;
+
+    // 离开/非可靠托管时服务端接管不可靠。热更新或刷新后新实例不认识上一轮点的托管，
+    // 会一直按降级托管处理而不出牌；本人操作窗出现时先交还一次，冷却内不重复点。
+    if (now - lastTrusteeRecoveryAt >= AUTO_BOT_TRUSTEE_COOLDOWN_MS
+      && isSelfOperationWindow({
+        remainValue: self?.RemainValue ?? self?.remainValue,
+        inOwnRound,
+        lastProtocolAskTargetIsMe: locator.gameContext()?.LastProtocolAskTargetIsMe
+          ?? locator.gameContext()?.lastProtocolAskTargetIsMe
+      })) {
+      lastTrusteeRecoveryAt = now;
+      if (watchdog.releaseUnreliableTrustee()) {
+        play = { ...play, decision: null, phase: 0, proactiveSkillTurn: -1 };
+        publishStatus(true);
+        return;
+      }
+    }
+
+    // 服务端已可靠接管时先让看门狗观察；不能在它处理技能窗口时抢点同一个窗口。
+    if (isConfirmedServerTrustee(seat)) {
+      watchdog.tick(now);
+      return;
+    }
+    // 脚本刚请求托管时参考 deal 会停在托管状态，不再继续点牌或窗口。
+    if (watchdog.status() === 'requested') {
+      watchdog.tick(now);
+      return;
+    }
+    // 参考普通模式循环：座位处于离开/降级托管时先推进一次舞台状态，再尝试出牌。
+    if (Number(seat?.OnlineState) >= AUTO_BOT_DEGRADED_TRUSTEE_STATE
+      && typeof self?.stageMoveHandler === 'function') {
+      try { (self.stageMoveHandler as () => void).call(self); } catch { /* 原生推进失败时继续走 deal。 */ }
+    }
+    if (handlePlayWindows(locator, globalObject, () => scheduleDeal())) {
+      watchdog.tick(now);
+      return;
+    }
+    const before = play.decision;
+    play = runAutoBotDeal(locator, globalObject, play, { isRedCard: options.isRedCard });
+    if (play.huangGaiBurn) {
+      // 慢刷烧条是故意等倒计时，不能按卡住请求托管；否则游戏 AI 接管会把回合打掉。
+      watchdog.reset();
+    } else {
+      // 只有新询问、官方步骤或真实操作推进才重置卡住计时；重复推荐和点击发出都不算推进。
+      if (play.decision && (before?.key !== play.decision.key
+        || before?.lastProgressAt !== play.decision.lastProgressAt)) watchdog.reset();
+      watchdog.tick(now);
+    }
+  }
+
+  if (options.cardConfigSource?.onAutoBotTaskReady) {
+    cleanups.push(options.cardConfigSource.onAutoBotTaskReady(winTask.configReady));
+  }
+  cleanups.push(configStore.subscribe(AUTO_BOT_ENABLED_KEY, syncEnabled));
+  // 模式切换统一走 syncEnabled；未接入的刷胜场会关闭执行开关。
+  cleanups.push(configStore.subscribe(AUTO_BOT_MODE_KEY, syncEnabled));
+  cleanups.push(configStore.subscribe('autoBot.winMode', syncEnabled));
+  cleanups.push(configStore.subscribe(AUTO_BOT_HUANG_GAI_SPEED_KEY, () => {
+    play = { ...play, huangGaiSlow: configStore.get(AUTO_BOT_HUANG_GAI_SPEED_KEY) === 'slow' };
+  }));
+  cleanups.push(configStore.subscribe(AUTO_BOT_TARGET_MINUTES_KEY, () => {
+    if (enabled) {
+      stopIfTargetDone();
+      publishStatus(true);
+    }
+  }));
+  globalObject.addEventListener?.(CONFIG_ACCOUNT_SYNC_EVENT, syncEnabled);
+  cleanups.push(() => globalObject.removeEventListener?.(CONFIG_ACCOUNT_SYNC_EVENT, syncEnabled));
+  if (options.gameEvents) cleanups.push(options.gameEvents.subscribe((event) => {
+    if (disposed || configStore.account() !== account) return;
+    if (event.type === 'game-started' || event.type === 'game-reconnected') {
+      beginGame();
+      return;
+    }
+    if (event.type === 'game-ended' && event.settled) {
+      finishGame();
+      return;
+    }
+
+    const selfId = readSelfSeatId(locator, globalObject);
+    let resetStall = false;
+    let shouldSchedule = false;
+    if (event.type === 'turn-started') {
+      // 回合代次无论座位号是否齐全都更新；上一回合的锦囊触发不能带到新回合。
+      play = {
+        ...play,
+        turnCount: event.turnCount,
+        phase: 0,
+        decision: null,
+        proactiveSkillTurn: -1,
+        lastSpellTrigger: null
+      };
+      if (event.seatIdKnown !== false && event.seatId === selfId) {
+        watchdog.releaseOnSelfTurn();
+        resetStall = true;
+      }
+      shouldSchedule = true;
+    } else if (event.type === 'phase-changed') {
+      if (event.seatId === selfId) {
+        if (event.phase === 0) {
+          watchdog.releaseOnSelfTurn();
+          resetStall = true;
+          play = { ...play, phase: event.phase, decision: null, proactiveSkillTurn: -1 };
+        } else {
+          play = { ...play, phase: event.phase, decision: null };
+        }
+      }
+      shouldSchedule = true;
+    } else if (event.type === 'ai-help-received') {
+      // 推荐回包只触发重读；重复推荐不代表选牌、目标或服务端结算已经推进。
+      uiHooks.bind();
+      shouldSchedule = true;
+    } else if (event.type === 'player-flag-changed') {
+      if (event.seatId === selfId) shouldSchedule = true;
+    } else if (event.type === 'seat-state-changed') {
+      if (event.seatId === selfId && event.stateId === AUTO_BOT_ONLINE_STATUS_STATE_ID) shouldSchedule = true;
+    } else if (event.type === 'cards-used') {
+      // 只有本人真实用牌才重置卡死计时；其他玩家行动不能推迟本人的托管兜底。
+      if (event.seatId === selfId && !event.isSend) resetStall = true;
+      shouldSchedule = true;
+    } else if (event.type === 'cards-moved') {
+      if (event.srcSeatId === selfId) resetStall = true;
+      shouldSchedule = true;
+    } else if (event.type === 'spell-triggered') {
+      if (event.triggerContext) {
+        play = {
+          ...play,
+          lastSpellTrigger: {
+            ...event.triggerContext,
+            receivedAt: Date.now(),
+            turnCount: play.turnCount
+          }
+        };
+      }
+      if (event.seatId === selfId) resetStall = true;
+      shouldSchedule = true;
+    } else if (event.type === 'spell-opt-rep' || event.type === 'opt-target') {
+      if (event.seatId === selfId) resetStall = true;
+      shouldSchedule = true;
+    } else if (event.type === 'player-died') {
+      if (event.seatId === selfId) resetStall = true;
+      shouldSchedule = true;
+    } else if (event.type === 'spell-damage-resolved' || event.type === 'hand-cards-revealed') {
+      shouldSchedule = true;
+    }
+    if (resetStall) watchdog.reset();
+    if (shouldSchedule) scheduleDeal();
+    // 本人阵亡也必须留在牌桌等整局结算，提前退出不计游戏的胜利时长。
+  }));
+  refreshProgress(false);
+  gameWinBaseline = dailyProgress().winSeconds;
+  syncEnabled();
+
+  return {
+    /** 两种结算协议都读取本人结果；胜利累加，失败和旁观不加，重复回包直接跳过。 */
+    filterMessage(payload, className) {
+      if (disposed || configStore.account() !== account) return;
+      winTask.filterMessage(payload, className);
+      if (isTaskDataMessage(className)) {
+        if (configStore.get(AUTO_BOT_MODE_KEY) === 'wins' && configStore.get('autoBot.winMode') === 'officer') return;
+        // 只有携带每日胜利任务编号的回包才能证明今天要用的任务数据已刷新。
+        const tavernData = isTavernTaskMessage(payload, className, [AUTO_BOT_TAVERN_OPTIONS.dailyWin.taskId]);
+        if (enabled) later(() => {
+          if (tavernData) taskDataDay = autoBotDay(Date.now());
+          refreshProgress(false);
+          stopIfTargetDone();
+          publishStatus(false);
+        }, 0);
+        return;
+      }
+      if (className === 'MsgGameStart' || className === 'decodeMsgGameStart') {
+        // 事件总线漏发 game-started 时，至少让出牌流程恢复。
+        resetSettlementForNewGame();
+        scanOpeningGenerals();
+        publishStatus(false);
+        return;
+      }
+      if (settlementSeen) return;
+      if (className !== 'MsgGameOver' && className !== 'decodeMsgGameOver') return;
+      const userId = Number(configStore.account()) || readSelfUserId(locator, globalObject);
+      const winSeconds = readAutoBotWinSeconds(payload, userId, readSelfSeatId(locator, globalObject));
+      const progress = dailyProgress();
+      // 结算跨日归入新一天；任务推送可能先到，max 避免该局被累计两次。
+      const baseline = gameDay === progress.day ? gameWinBaseline : 0;
+      if (winSeconds > 0) configStore.set(AUTO_BOT_DAILY_PROGRESS_KEY, {
+        day: progress.day, winSeconds: Math.max(progress.winSeconds, baseline + winSeconds)
+      });
+      finishGame();
     },
     getStatus() {
-      return {
-        tavernText: tavernStatusText(tavernProgress, tavernTarget),
-        managedRoom: session.managedRoom,
-        kind: session.kind
-      };
+      return buildStatus();
+    },
+    subscribe(listener) {
+      statusListeners.add(listener);
+      try { listener(buildStatus()); } catch { /* 首次回调失败不影响后续。 */ }
+      return () => statusListeners.delete(listener);
     },
     dispose() {
+      winTask.clearOfficer();
+      winTask.reset();
+      randomBaiSheng.reset();
       disposed = true;
       enabled = false;
-      bumpRun();
-      persistEnabled(globalObject, false);
-      stopAutoBotTimers();
-      for (const timer of timers) clearTimeout(timer);
-      timers.clear();
-      for (const cleanup of cleanups.splice(0)) {
-        try { cleanup(); } catch { /* ignore */ }
-      }
+      cancelRun();
+      aiHelpSettings.restore();
+      uiHooks.dispose();
+      statusListeners.clear();
+      for (const cleanup of cleanups.splice(0)) cleanup();
     }
   };
 }

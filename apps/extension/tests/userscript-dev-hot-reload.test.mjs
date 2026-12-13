@@ -32,6 +32,26 @@ test('新构建在牌局中暂存，返回大厅后替换一次，不执行页�
   assert.deepEqual(executed, [script(3)]);
 });
 
+test('自动挂机运行时提示具体原因，恢复后再替换', async () => {
+  let source = script(1);
+  let safe = false;
+  const messages = [];
+  const executed = [];
+  const reload = createDevHotReload({
+    readSource: async () => source, isSafe: () => safe,
+    blockedReason: () => '自动挂机运行中',
+    execute: (next) => executed.push(next),
+    report(message) { messages.push(message); }
+  });
+  await reload.check();
+  source = script(2);
+  await reload.check();
+  assert.match(messages[messages.length - 1], /自动挂机运行中/);
+  safe = true;
+  await reload.check();
+  assert.deepEqual(executed, [script(2)]);
+});
+
 test('不执行构建中间文件、错误页面，卸载后忽略未完成请求', async () => {
   let source = script(1);
   const executed = [];

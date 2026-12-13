@@ -3,6 +3,8 @@ declare const __XIAOCHAO_DEV_RELOAD_URL__: string;
 interface HotReloadOptions {
   readSource(): Promise<string>;
   isSafe(): boolean;
+  /** 当前不能换脚本的原因；为空时按默认文案提示。 */
+  blockedReason?(): string;
   execute(source: string): void;
   report(message: string): void;
 }
@@ -25,7 +27,10 @@ export function createDevHotReload(options: HotReloadOptions) {
         else if (source !== previous) {
           previous = source;
           pending = source;
-          options.report('发现新构建，回到大厅后自动生效，无需刷新或重新登录');
+          const reason = options.blockedReason?.() || '';
+          options.report(reason
+            ? `发现新构建，${reason}，恢复后自动生效，无需刷新或重新登录`
+            : '发现新构建，回到大厅后自动生效，无需刷新或重新登录');
         }
         if (pending && options.isSafe()) {
           const next = pending;
@@ -58,8 +63,21 @@ export function installUserscriptDevHotReload(): void {
       return response.text();
     },
     isSafe() {
-      const engineering = bag.__XIAOCHAO_ENGINEERING__ as { getSeatState?: () => { inGame?: boolean } } | undefined;
+      const engineering = bag.__XIAOCHAO_ENGINEERING__ as {
+        allowScriptReplace?: () => boolean;
+        getSeatState?: () => { inGame?: boolean };
+      } | undefined;
+      // 新桥直接告诉能不能换。旧桥只把房间里的座位也报成在局里，那种情况不能再挡热更新。
+      if (typeof engineering?.allowScriptReplace === 'function') return engineering.allowScriptReplace();
       return engineering?.getSeatState?.()?.inGame === false;
+    },
+    blockedReason() {
+      const engineering = bag.__XIAOCHAO_ENGINEERING__ as {
+        scriptReplaceBlockedReason?: () => string;
+      } | undefined;
+      return typeof engineering?.scriptReplaceBlockedReason === 'function'
+        ? String(engineering.scriptReplaceBlockedReason() || '')
+        : '';
     },
     execute(source) {
       // 先编译成功，再由 bootstrap 卸载上一轮的小抄生命周期；不重载游戏。

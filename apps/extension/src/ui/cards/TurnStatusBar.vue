@@ -58,16 +58,13 @@ onBeforeUnmount(stop);
   justify-content: space-between;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 0 6px;
-  font-size: 13px;
-  line-height: 1.4;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0 2px 0 4px;
   pointer-events: none;
-  color: #f2de9c;
+  color: #cfc4ae;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1.2;
 }
 
@@ -102,7 +99,7 @@ onBeforeUnmount(stop);
 }
 
 .xc-turn-status__item--sha {
-  color: #f04155;
+  color: #ce8e83;
   flex: 0 0 auto;
 }
 

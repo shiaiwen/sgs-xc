@@ -1,4 +1,7 @@
-/** 山河图对局中，所有无懈可击询问自动点取消，自己和别人打出的锦囊都算。 */
+/**
+ * 对局中所有无懈可击询问自动点取消，自己和其他角色打出的锦囊都算。
+ * 不限定山河图，普通对局同样生效。
+ */
 
 import type { XiaochaoConfigStore } from '../../config/config-store.ts';
 import { WUXIE_SPELL_ID } from '../../const/wuxie-cancel.ts';
@@ -11,14 +14,21 @@ import { locateGameScene } from '../seat-display/game-scene-locator.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { everyInterval } from '../../runtime/shared-ticker.ts';
 import type { GameEventBus } from '../../runtime/game-event-bus.ts';
-import { SHANHETU_AUTO_CANCEL_WUXIE_KEY } from './shanhetu-settings.ts';
+import { PLAY_ASSIST_CANCEL_WUXIE_KEY } from './play-assist-settings.ts';
 
 type UnknownRecord = Record<string, unknown>;
 
-const WUXIE_SKILL_ID = WUXIE_SPELL_ID;
-const SHANHETU_GAME_SCENE = 'RogueLikeGameScene';
-/** 参考脚本在 MsgGamePlayCardNtf 的 CardList 中用此卡号识别山河图。 */
-const SHANHETU_MODE_CARD_ID = 20100;
+/** 选择弹窗里取消按钮的 sendData 是 255；没有回包回调的 0 也算取消。 */
+const CANCEL_BUTTON_SEND_DATA = 255;
+const EMPTY_BUTTON_SEND_DATA = 0;
+/** 操作栏取消按钮名。 */
+const CANCEL_BUTTON_NAME = 'btnCancel';
+/** 操作栏可能晚于开局协议挂到座位上，按这些间隔补绑，单位毫秒。 */
+const BIND_RETRY_DELAYS_MS = [100, 300, 600, 1200, 2500] as const;
+/** 没有游戏事件总线时的兜底检查间隔，单位毫秒。 */
+const FALLBACK_CHECK_INTERVAL_MS = 250;
+/** 同一次询问只提交一次；-1 表示没有提交过。 */
+const UNSET_REVISION = -1;
 
 function asRecord(value: unknown): UnknownRecord | null {
   return value !== null && typeof value === 'object' ? value as UnknownRecord : null;
@@ -26,45 +36,34 @@ function asRecord(value: unknown): UnknownRecord | null {
 
 function skillId(value: unknown): number {
   const record = asRecord(value);
-  return Number(record?.SkillId ?? record?.skillId ?? 0);
+  return Number(record?.ID ?? record?.SkillId ?? record?.skillId ?? 0);
 }
 
 function canClick(button: UnknownRecord | null): button is UnknownRecord {
-  return !!button && !button.destroyed && button.visible !== false && button._enabled === true;
+  return !!button && !button.destroyed && button.visible !== false
+    && (button.enabled ?? button._enabled) === true;
 }
 
-function isShanhetuGame(locator: LayaObjectLocator): boolean {
-  const scene = locator.scene();
-  if (scene?.isShanHeTu === true) return true;
-  const sceneName = String(scene?.SceneName ?? scene?.sceneName ?? scene?.name ?? '');
-  if (sceneName === SHANHETU_GAME_SCENE) return true;
-  const modeNames = [scene?.modeName, scene?.ModeName, scene?.gameModeName];
-  const context = locator.gameContext();
-  try {
-    const mode = typeof context?.GetModeVO === 'function' ? asRecord(context.GetModeVO()) : null;
-    modeNames.push(mode?.ModeName, mode?.modeName, mode?.Name, mode?.name);
-  } catch {
-    // 模式配置尚未就绪时仍可用场景名识别。
-  }
-  return modeNames.some((name) => typeof name === 'string' && name.includes('山河图'));
+function buttonBar(self: UnknownRecord | null): UnknownRecord | null {
+  return asRecord(self?.Pt) ?? asRecord(self?.buttonBar) ?? asRecord(self?.ButtonBar);
 }
 
-/** 只认当前山河图牌局的无懈响应；普通对局和其它操作不会自动点击。 */
-export function isShanhetuWuxiePrompt(scene: unknown, isShanhetuMode = false): boolean {
+/** 当前是否在询问无懈可击；任何模式都认。 */
+export function isWuxiePrompt(scene: unknown): boolean {
   const game = asRecord(scene);
-  if (!game || !isShanhetuMode) return false;
+  if (!game) return false;
   const self = asRecord(game.SelfSeatUi) ?? asRecord(game.selfSeatUi);
   const container = asRecord(self?.cardContainer);
   const context = asRecord(container?.selectCardContext) ?? asRecord(container?.SelectContext);
   const selector = asRecord(self?.spellSelector) ?? asRecord(self?.SpellSelector);
-  return Number(context?.SpecifySkillId) === WUXIE_SKILL_ID
-    || skillId(context?.Skill) === WUXIE_SKILL_ID
-    || (!!selector?.visible && skillId(selector.spell) === WUXIE_SKILL_ID);
+  return Number(context?.SpecifySkillId) === WUXIE_SPELL_ID
+    || skillId(context?.Skill) === WUXIE_SPELL_ID
+    || (!!selector?.visible && skillId(selector.spell) === WUXIE_SPELL_ID);
 }
 
 /** 优先点选项弹窗的取消；没有弹窗时点操作栏的取消。 */
-export function cancelShanhetuWuxie(scene: unknown, isShanhetuMode = false): boolean {
-  if (!isShanhetuWuxiePrompt(scene, isShanhetuMode)) return false;
+export function cancelWuxiePrompt(scene: unknown): boolean {
+  if (!isWuxiePrompt(scene)) return false;
   const game = asRecord(scene)!;
   const self = asRecord(game.SelfSeatUi) ?? asRecord(game.selfSeatUi);
   const selector = asRecord(self?.spellSelector) ?? asRecord(self?.SpellSelector);
@@ -74,22 +73,27 @@ export function cancelShanhetuWuxie(scene: unknown, isShanhetuMode = false): boo
       if (!canClick(button)) return false;
       const data = asRecord(button.data) ?? asRecord(button.Data);
       const sendData = Number(data?.sendData);
-      return sendData === 255 || (sendData === 0 && !data?.callBack);
+      return button.name === CANCEL_BUTTON_NAME || sendData === CANCEL_BUTTON_SEND_DATA
+        || (sendData === EMPTY_BUTTON_SEND_DATA && !data?.callBack);
     });
     if (!cancel || typeof selector.btnClick !== 'function') return false;
     selector.btnClick(cancel);
     return true;
   }
-  const bar = asRecord(self?.buttonBar) ?? asRecord(self?.ButtonBar);
+  const bar = buttonBar(self);
   if (!bar || bar.visible === false) return false;
   const buttons = Array.isArray(bar.btns) ? bar.btns : [];
-  const cancel = buttons.map(asRecord).find((button) => button?.name === 'btnCancel' && canClick(button));
-  if (!cancel || typeof cancel.onClick !== 'function') return false;
-  cancel.onClick();
+  const cancel = buttons.map(asRecord).find(
+    (button) => button?.name === CANCEL_BUTTON_NAME && canClick(button)
+  );
+  if (!cancel) return false;
+  if (typeof bar.Button_Click === 'function') bar.Button_Click(cancel);
+  else if (typeof cancel.onClick === 'function') cancel.onClick();
+  else return false;
   return true;
 }
 
-export function installShanhetuWuxieController(
+export function installCancelWuxieController(
   configStore: XiaochaoConfigStore,
   options: { globalObject?: LayaRuntimeWindow; locator?: LayaObjectLocator; gameEvents?: GameEventBus } = {}
 ): () => void {
@@ -103,11 +107,10 @@ export function installShanhetuWuxieController(
   let uiBound = false;
   let barRevision = 0;
   let selectorRevision = 0;
-  let submittedBar = -1;
-  let submittedSelector = -1;
+  let submittedBar = UNSET_REVISION;
+  let submittedSelector = UNSET_REVISION;
   let pending: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  let modeFromCardList: boolean | null = null;
 
   let stopPolling: (() => void) | null = null;
   const bindRetryTimers: number[] = [];
@@ -118,23 +121,26 @@ export function installShanhetuWuxieController(
   function scheduleBindRetries(): void {
     clearBindRetries();
     // 操作栏可能晚于开局/卡表事件才挂到座位上，补几次绑定。
-    for (const delay of [100, 300, 600, 1200, 2500]) {
+    for (const delay of BIND_RETRY_DELAYS_MS) {
       bindRetryTimers.push(globalObject.setTimeout(() => {
         if (!disposed) bindUi();
       }, delay) as unknown as number);
     }
   }
   const unsubscribe = options.gameEvents?.subscribe((event) => {
-    if (event.type === 'card-list-ready') {
-      modeFromCardList = event.cardIds.includes(SHANHETU_MODE_CARD_ID);
+    if (event.type === 'card-list-ready' || event.type === 'game-started' || event.type === 'game-reconnected') {
       bindUi();
       scheduleBindRetries();
       scheduleCheck();
     } else if (event.type === 'game-ended' && event.settled !== false) {
-      modeFromCardList = null;
       clearBindRetries();
       patcher.restoreAll();
+      uiBound = false;
     }
+  });
+  const unsubscribeConfig = configStore.subscribe(PLAY_ASSIST_CANCEL_WUXIE_KEY, () => {
+    bindUi();
+    scheduleCheck();
   });
 
   function currentGame(): UnknownRecord | null {
@@ -144,12 +150,14 @@ export function installShanhetuWuxieController(
   }
 
   function check(): void {
-    if (configStore.get(SHANHETU_AUTO_CANCEL_WUXIE_KEY) !== true) return;
+    if (configStore.get(PLAY_ASSIST_CANCEL_WUXIE_KEY) !== true) {
+      submittedBar = submittedSelector = UNSET_REVISION;
+      return;
+    }
     const scene = currentGame();
-    const mode = modeFromCardList ?? isShanhetuGame(locator);
-    if (!isShanhetuWuxiePrompt(scene, mode)) {
+    if (!isWuxiePrompt(scene)) {
       // 询问已经关掉；操作栏在出牌阶段可能一直开着，下一次询问不会再走 Show，必须在这里放行。
-      submittedBar = submittedSelector = -1;
+      submittedBar = submittedSelector = UNSET_REVISION;
       return;
     }
     const self = asRecord(scene?.SelfSeatUi) ?? asRecord(scene?.selfSeatUi);
@@ -157,11 +165,12 @@ export function installShanhetuWuxieController(
     if (selector?.visible && submittedSelector === selectorRevision) return;
     if (!selector?.visible && submittedBar === barRevision) return;
     try {
-      if (!cancelShanhetuWuxie(scene, mode)) return;
-      if (selector?.visible) submittedSelector = selectorRevision;
+      const selectorVisible = !!selector?.visible;
+      if (!cancelWuxiePrompt(scene)) return;
+      if (selectorVisible) submittedSelector = selectorRevision;
       else submittedBar = barRevision;
     } catch (error) {
-      console.warn('[山河图] 自动取消无懈失败:', error);
+      console.warn('[出牌辅助] 自动取消无懈失败:', error);
     }
   }
 
@@ -176,7 +185,7 @@ export function installShanhetuWuxieController(
   function bindUi(): void {
     const scene = currentGame();
     const self = asRecord(scene?.SelfSeatUi) ?? asRecord(scene?.selfSeatUi);
-    const bar = asRecord(self?.buttonBar) ?? asRecord(self?.ButtonBar);
+    const bar = buttonBar(self);
     const selector = asRecord(self?.spellSelector) ?? asRecord(self?.SpellSelector);
     const container = asRecord(self?.cardContainer);
     if (uiBound && self === currentSelf && bar === currentBar
@@ -187,10 +196,22 @@ export function installShanhetuWuxieController(
     currentBar = bar;
     currentSelector = selector;
     currentContainer = container;
-    uiBound = !!self && !!bar && !!container;
+    uiBound = !!self;
     barRevision = selectorRevision = 0;
-    submittedBar = submittedSelector = -1;
+    submittedBar = submittedSelector = UNSET_REVISION;
     if (!uiBound || !self) return;
+    // 客户端在创建询问前调用此方法。沿用原生 Cancel 回包并返回已处理，
+    // 避免先显示确认/取消和倒计时，再模拟点击。
+    patcher.wrap(self, 'checkActivateSpellCanIgnore', (original) => function (this: UnknownRecord, ...args: unknown[]) {
+      if (configStore.get(PLAY_ASSIST_CANCEL_WUXIE_KEY) === true
+        && skillId(args[0]) === WUXIE_SPELL_ID && this.seat
+        && typeof this.Cancel === 'function') {
+        if (typeof this.HideCountdownTimer === 'function') this.HideCountdownTimer();
+        this.Cancel();
+        return true;
+      }
+      return original.apply(this, args);
+    });
     const wrap = (target: UnknownRecord | null, method: string, after: () => void) => {
       if (!target) return;
       patcher.wrap(target, method, (original) => function (this: unknown, ...args: unknown[]) {
@@ -205,6 +226,10 @@ export function installShanhetuWuxieController(
     wrap(selector, 'Show', () => { selectorRevision += 1; });
     wrap(selector, 'UpdateBtnState', () => undefined);
     wrap(self, 'StartSelectSkillItem', () => undefined);
+    wrap(self, 'ApplyActivateSpell', () => { barRevision += 1; });
+    wrap(self, 'EndSelector', () => {
+      submittedBar = submittedSelector = UNSET_REVISION;
+    });
     scheduleCheck();
   }
 
@@ -212,7 +237,7 @@ export function installShanhetuWuxieController(
   if (options.gameEvents) {
     if (locateGameScene(globalObject) || locator.gameScene()) bindUi();
   } else {
-    stopPolling = everyInterval('山河图自动取消无懈', 250, () => {
+    stopPolling = everyInterval('出牌辅助取消无懈', FALLBACK_CHECK_INTERVAL_MS, () => {
       if (disposed) return;
       bindUi();
       check();
@@ -221,6 +246,7 @@ export function installShanhetuWuxieController(
   return () => {
     disposed = true;
     unsubscribe?.();
+    unsubscribeConfig();
     stopPolling?.();
     clearBindRetries();
     if (pending !== null) clearTimeout(pending);
