@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noCheck": false,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["*.ts", "../src/env.d.ts"]
+}

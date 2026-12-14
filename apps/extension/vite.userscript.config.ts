@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import monkey from 'vite-plugin-monkey';
 import { patchUserscriptDevInstallMount } from './tools/patch-userscript-dev-install.js';
-import { buildUserscriptPayload, wrapUserscriptWithPayloadLoader } from './tools/userscript-payload-prelude.ts';
+import { buildUserscriptArtifacts } from './tools/userscript-payload-prelude.ts';
 import { ACCOUNT_CONFIG_LOCAL_URL, ACCOUNT_CONFIG_REMOTE_URL } from './src/const/account-config-endpoint.ts';
 import {
   AUTHOR_TIP_PORTAL_ORIGIN_LOCAL,
@@ -110,8 +110,7 @@ function collapseUserscriptPlugin(version: string): Plugin {
     apply: 'build',
     writeBundle() {
       const bundled = readFileSync(USERSCRIPT_FILE, 'utf8');
-      const payload = buildUserscriptPayload(bundled, version);
-      const installed = wrapUserscriptWithPayloadLoader(bundled, version);
+      const { payload, installed } = buildUserscriptArtifacts(bundled, version);
       // 打包插件可能在字符串和注释中保留换行；改写它们会产出构建成功但无法执行的脚本。
       new Function(installed);
       writeFileSync(USERSCRIPT_PAYLOAD_FILE, payload);

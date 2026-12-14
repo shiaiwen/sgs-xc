@@ -95,11 +95,18 @@ export function readSeatStateFromGameScene(
       ?? (isControlled ? privateCards.length : seatCards.length);
     // 手牌张数已是 0 时丢掉残留的私有手牌。观星等公开牌不在手牌张数里，不能一起清掉。
     if (handCardCount === 0) privateCards = [];
-    // HandShowCards / HandShowCardIDs 也会短暂残留；手牌总数归零后，
-    // 这些条目已不可能仍属于手牌，否则明牌条会在手牌打空后继续显示旧牌。
+    // HandShowCards / HandShowCardIDs 只往后追加，旧牌离开手牌后可能还留在前面。
+    // 公开牌超出当前手牌数时保留最新追加的几张，不能从前面截取，否则会显示已经离手的旧牌。
+    // 私有手牌是当前手牌本体，优先保留，再用公开牌补齐剩余名额。
+    const privateForHand = uniqueCards(privateCards).slice(0, handCardCount);
+    const remainingShownCount = Math.max(0, handCardCount - privateForHand.length);
+    const shownForHand = remainingShownCount > 0
+      ? uniqueCards(shownCards).slice(-remainingShownCount)
+      : [];
+    // 手牌总数归零后，残留的公开牌也已不可能仍属于手牌，不再展示旧牌。
     const knownCards = handCardCount === 0
       ? []
-      : uniqueCards([...privateCards, ...shownCards]).slice(0, handCardCount);
+      : uniqueCards([...privateForHand, ...shownForHand]).slice(0, handCardCount);
 
     return [{
       seatId,

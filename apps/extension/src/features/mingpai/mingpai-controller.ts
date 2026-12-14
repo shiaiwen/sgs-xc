@@ -581,6 +581,20 @@ export function installMingpaiController(
     }
   };
 
+  /**
+   * 非受控角色之间的手牌转移，协议没有标记公开展示时，牌面只对当事人可见。
+   * 这种移动即使协议里带了具体牌号也不能算确定牌，按暗牌处理，让双方已知牌降为可能牌。
+   */
+  function shouldHideHandTransferFaces(event: MoveCardEvent): boolean {
+    if (event.fromZone !== HAND_ZONE || event.toZone !== HAND_ZONE || event.fromId === event.toId) return false;
+    if (event.showsCardFaces === true) return false;
+    if (isPublicInPlaceHandReveal(event)) return false;
+    const snapshot = seatStateStore.getSnapshot();
+    const ownSeats = new Set(snapshot.controlledSeatIds);
+    if (snapshot.selfSeatId !== null) ownSeats.add(snapshot.selfSeatId);
+    return !ownSeats.has(event.fromId) && !ownSeats.has(event.toId);
+  }
+
   function handleCardsMoved(labelEvent: MoveCardEvent): void {
     // 重连或中途启用时可能错过颜色事件，移牌前补读游戏正在显示的公开状态。
     if (labelEvent.toZone === HAND_ZONE
@@ -600,10 +614,14 @@ export function installMingpaiController(
       };
       traceMingpai('hand-move-raw', handMoveTrace);
     }
+    const moveEvent = shouldHideHandTransferFaces(rawEvent)
+      && rawEvent.cardIds.some((cardId) => cardId > 0)
+      ? { ...rawEvent, cardIds: rawEvent.cardIds.map(() => 0) }
+      : rawEvent;
     // 明牌专用纠偏：半透明卡号清空 + 牌堆顶/底纠偏。只影响明牌，不改总线原事件。
     // 开局从区外铺进牌堆的移牌交给管线处理：它只往牌堆里补未知占位槽位，不会记成明牌。
     const corrected = correctMoveCard(
-      { ...rawEvent, srcSeatId: rawEvent.srcSeatId ?? null },
+      { ...moveEvent, srcSeatId: moveEvent.srcSeatId ?? null },
       {
         myId: seatStateStore.getSnapshot().selfSeatId,
         nationWar: isNationWarMode(seatStateStore.getSnapshot().mode),
@@ -618,7 +636,7 @@ export function installMingpaiController(
       return;
     }
     const event: MoveCardEvent = {
-      ...rawEvent,
+      ...moveEvent,
       cardIds: corrected.cardIds,
       fromPosition: corrected.fromPosition,
       toPosition: corrected.toPosition
@@ -663,7 +681,7 @@ export function installMingpaiController(
       traceMingpai('move', {
         spellId: event.spellId,
         moveType: event.moveType,
-        from: [event.fromZone, event.fromId, rawEvent.fromPosition],
+        from: [event.fromZone, event.fromId, moveEvent.fromPosition],
         to: [event.toZone, event.toId, event.toPosition],
         count: event.cardCount,
         rawIds: [...rawEvent.cardIds],

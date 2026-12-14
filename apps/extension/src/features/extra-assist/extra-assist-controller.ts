@@ -12,6 +12,8 @@ import {
 } from '../../adapters/laya-object-locator.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { locateGameScene } from '../seat-display/game-scene-locator.ts';
+import { seatHasGeneralName } from '../skill-assist/skill-visibility.ts';
+import { createZhuohunTracker } from './zhuohun-assist.ts';
 import {
   PEIXIU_ASSIST_KEY,
   SUNQUAN_ASSIST_KEY,
@@ -105,6 +107,9 @@ export function installExtraAssistController(
   }));
 
   const zuifengUses = createZuifengUses();
+  const zhuohun = createZhuohunTracker();
+  const moZhangfei = new Set(['魔张飞']);
+  let ended = false;
   let activeTurnSeatId: number | null = null;
   let lastTurnCount = 0;
   let appliedTurnCount = 0;
@@ -112,6 +117,15 @@ export function installExtraAssistController(
   const recentZuifengUses = new Map<string, number>();
   if (options.gameEvents) {
     cleanups.push(options.gameEvents.subscribe((event) => {
+      if (event.type === 'hp-updated') {
+        refreshZhuohun(event);
+        return;
+      }
+      if (event.type === 'game-reconnected' || event.type === 'game-started' || event.type === 'game-ended') {
+        ended = event.type === 'game-ended';
+        zhuohun.reset();
+        refreshZhuohun();
+      }
       if (event.type === 'game-started' || event.type === 'game-ended') {
         zuifengUses.resetAll();
         activeTurnSeatId = null;
@@ -131,6 +145,8 @@ export function installExtraAssistController(
         const newTurn = activeTurnSeatId !== event.seatId
           || (lastTurnCount > 0 && lastTurnCount !== appliedTurnCount);
         if (newTurn) {
+          zhuohun.reset();
+          refreshZhuohun();
           peixiuTurnKey = `${lastTurnCount}:${event.seatId}`;
           zuifengUses.resetSeat(event.seatId);
           recentZuifengUses.clear();
@@ -147,6 +163,8 @@ export function installExtraAssistController(
           const newTurn = activeTurnSeatId !== event.seatId
             || (lastTurnCount > 0 && lastTurnCount !== appliedTurnCount);
           if (newTurn) {
+            zhuohun.reset();
+            refreshZhuohun();
             peixiuTurnKey = `${lastTurnCount}:${event.seatId}`;
             zuifengUses.resetSeat(event.seatId);
             recentZuifengUses.clear();
@@ -188,6 +206,7 @@ export function installExtraAssistController(
     if (pollTimer != null) return;
     pollTimer = globalObject.setInterval?.(() => {
       tryInstallSeatHooks();
+      refreshZhuohun();
       refreshQuanyu();
       refreshZuifeng();
     }, pollIntervalMs) ?? null;
@@ -201,7 +220,37 @@ export function installExtraAssistController(
 
   startPolling();
   tryInstallSeatHooks();
+  refreshZhuohun();
   refreshQuanyu();
+
+  function refreshZhuohun(change?: { seatId: number; hp: number | null; maxHp: number | null }): void {
+    const scene = locateGameScene(globalObject);
+    const uis = scene?.seatContainer?.seatUIs;
+    const targets = collectSeatTipTargets(uis);
+    const self = asRecord(scene?.SelfSeatUi) ?? (Array.isArray(uis) ? asRecord(uis.find(ui => {
+      const seat = asRecord(asRecord(ui)?.seat);
+      return seat?.isSelf === true || seat?.IsSelf === true;
+    })) : null);
+    if (disposed || ended || !self || !seatHasGeneralName(scene, self, asRecord(self.seat), moZhangfei)) {
+      zhuohun.reset();
+      clearSeatGeneralTips(targets, 'hpColor');
+      return;
+    }
+    applySeatGeneralTip({
+      key: 'hpColor', targets, enabled: true, globalObject,
+      style: {
+        fontSize: 12, color: '#ffe191', stroke: 2, strokeColor: '#201406', align: 'right',
+        place: avatar => ({ x: Math.max(0, Number(avatar.width || 0) - 95), y: 8, width: 80, height: 30 })
+      },
+      getText: target => {
+        const seat = asRecord(target.seat);
+        const id = readSeatId(seat);
+        if (id === null || !seat) return '';
+        const update = change?.seatId === id ? change : null;
+        return zhuohun.update(id, Number(update?.hp ?? seat.Hp ?? seat.HP), Number(update?.maxHp ?? seat.MaxHp ?? seat.MaxHP));
+      }
+    });
+  }
 
   function readConfig(): ExtraAssistConfigData | null {
     if (cachedConfig) return cachedConfig;
@@ -276,6 +325,7 @@ export function installExtraAssistController(
   return {
     dispose() {
       disposed = true;
+      refreshZhuohun();
       stopPolling();
       for (const cleanup of cleanups.splice(0)) {
         try { cleanup(); } catch { /* ignore */ }

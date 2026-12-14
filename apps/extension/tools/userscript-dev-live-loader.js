@@ -18,7 +18,22 @@ export function startUserscriptDevLoader(env) {
     busy = true;
     let injecting = false;
     try {
-      const source = await env.readSource();
+      let source;
+      let offline = false;
+      try {
+        source = await env.readSource();
+      } catch (error) {
+        if (injectionError) throw new Error(injectionError);
+        if (installed) {
+          const startup = env.page.__XIAOCHAO_STARTUP__;
+          if (startup?.state === 'failed') throw new Error(startup.error || '小抄启动失败');
+          report('offline', '本地服务不可用，继续使用当前构建，恢复后自动检查更新');
+          return;
+        }
+        if (!env.snapshot) throw error;
+        source = env.snapshot;
+        offline = true;
+      }
       status.checkedAt = env.now();
       if (!source.includes('==UserScript==') || !source.includes('__XIAOCHAO_STARTUP__')) throw new Error('本地服务未返回完整构建');
       // 启动失败后继续轮询新代码，但同一份失败构建不能反复拆装游戏钩子。
@@ -60,7 +75,8 @@ export function startUserscriptDevLoader(env) {
       installed = next;
       pending = '';
       status.appliedAt = env.now();
-      report('ready', '本地新构建已生效，无需刷新游戏');
+      if (offline) report('offline', '本地服务不可用，已加载安装时的构建');
+      else report('ready', '本地新构建已生效，无需刷新游戏');
     } catch (error) {
       const message = String(error?.message || error);
       if (injecting) injectionError = message;
@@ -68,15 +84,17 @@ export function startUserscriptDevLoader(env) {
     } finally { busy = false; }
   }
   env.registerMenu('检查小抄热更新', () => { void check(); });
-  env.registerMenu('查看小抄热更新状态', () => env.alert(status.message || status.state));
+  env.registerMenu('查看小抄热更新状态', () => env.alert(`加载器 ${env.version}：${status.message || status.state}`));
   env.every(() => { void check(); }, 3000);
   void check();
   return { check, status };
 }
 
-export function liveLoaderSource() {
+export function liveLoaderSource(snapshot = '', version = '') {
   return `(${startUserscriptDevLoader.toString()})({
 page: unsafeWindow,
+version: ${JSON.stringify(version)},
+snapshot: ${JSON.stringify(snapshot)},
 readSource: () => new Promise((resolve, reject) => GM_xmlhttpRequest({
 method: 'GET', url: 'http://127.0.0.1:5174/xiaochao-dev.user.js?hot=' + Date.now(),
 timeout: 8000, anonymous: true, headers: { 'Cache-Control': 'no-cache' },

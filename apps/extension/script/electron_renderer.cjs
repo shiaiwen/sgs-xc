@@ -7,7 +7,7 @@
  * - 暴露 window.xiaochaoStorage：把白名单设置项与凭证同步到主进程共享存储，
  *   多开/多窗口之间共用同一份配置，避免各 guest 各写一份 localStorage
  *
- * 注意：本文件跑在 guest 的 preload 上下文；焦点相关请配合 electron_frame.cjs
+ * 注意：本文件跑在 guest 的 preload 上下文；焦点相关请配合 electron_frame.ts
  * 里对 xiaochao-focus-webview 的处理，否则中文输入法会打不进游戏页。
  */
 const { ipcRenderer, contextBridge } = require('electron');

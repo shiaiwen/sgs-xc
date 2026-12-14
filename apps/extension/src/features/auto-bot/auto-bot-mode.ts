@@ -2,7 +2,14 @@
  * 自动托管模式检测：识别当前玩法种类和建房默认参数。
  */
 
-import { AUTO_BOT_ROOM_PLAY_SECONDS } from '../../const/auto-bot.ts';
+import type { XiaochaoConfigStore } from '../../config/config-store.ts';
+import { AUTO_BOT_ENABLED_KEY, AUTO_BOT_MODE_KEY, AUTO_BOT_ROOM_PLAY_SECONDS } from '../../const/auto-bot.ts';
+
+export function isTrusteeOnlyMode(store: XiaochaoConfigStore): boolean {
+  if (!store.get(AUTO_BOT_ENABLED_KEY) || store.get(AUTO_BOT_MODE_KEY) !== 'wins') return false;
+  const mode = store.get('autoBot.winMode');
+  return mode === 'directed' || mode === 'officer';
+}
 
 export type AutoBotKind = 1 | 11 | 28 | 29;
 

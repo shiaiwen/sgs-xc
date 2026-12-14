@@ -22,7 +22,7 @@ import BlockSettingsSection from './settings/BlockSettingsSection.vue';
 import GuanxingEntry from './settings/GuanxingEntry.vue';
 import SkinBackgroundSettingsSection from './settings/SkinBackgroundSettingsSection.vue';
 import AutoTaskSettingsSection from './settings/AutoTaskSettingsSection.vue';
-import AnniversaryAssistSettingsSection from './settings/AnniversaryAssistSettingsSection.vue';
+// import AnniversaryAssistSettingsSection from './settings/AnniversaryAssistSettingsSection.vue';
 import ShanhetuSettingsSection from './settings/ShanhetuSettingsSection.vue';
 import GameAssistSettingsSection from './settings/GameAssistSettingsSection.vue';
 import AutoBotSettingsSection from './settings/AutoBotSettingsSection.vue';
@@ -801,7 +801,7 @@ function handleResizeStart(event: PointerEvent): void {
         :get-shop-preview="() => shanhetuController?.getShopPreview() ?? []"
         :subscribe-shop-preview="(listener) => shanhetuController?.subscribeShopPreview(listener) ?? (() => {})"
       />
-      <AutoBotSettingsSection :config-store="configStore" />
+      <AutoBotSettingsSection :config-store="configStore" :platform="platform" />
       <div class="xiaochao-others-entry__stack" aria-label="工具栏">
         <SecKillSection
           v-if="secKillController"
@@ -823,7 +823,6 @@ function handleResizeStart(event: PointerEvent): void {
             <span>更新日志</span>
           </button>
         </div>
-        <AnniversaryAssistSettingsSection />
         <div class="xiaochao-others-panel-card xiaochao-others-panel-card--nav">
           <div class="xiaochao-others-entry__nav-list" aria-label="外链入口">
             <GuanxingEntry :platform="platform" />

@@ -16,7 +16,8 @@ import {
 } from '../runtime/wait-for-game-runtime.js';
 import {
   describeHallStartupProbe,
-  isXiaochaoGameplayUiReady
+  isXiaochaoGameplayUiReady,
+  shouldForcePanelMountOnFirstPage
 } from '../features/skin-background/skin-runtime';
 import { canReplaceRunningScript } from '../features/skin-background/skin-background-session';
 import { createLayaObjectLocator, type LayaRuntimeWindow } from '../adapters/laya-object-locator';
@@ -216,11 +217,13 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
     storage: pageStorage(),
     onPullSettled: () => syncAccountSession()
   });
-  registerAnniversaryAssistBootstrap(() => {
+  function startReadyAccountActions() {
+    if (lifecycle.disposed) return;
     if (core && configStore.account() !== NO_CONFIG_ACCOUNT && !accountConfigSync.awaitingServer()) {
       core.startAccountActions();
     }
-  });
+  }
+  registerAnniversaryAssistBootstrap(startReadyAccountActions);
   lifecycle.register(() => accountConfigSync.dispose());
   const startupStatus = bindPanelStartupStatus(bootBag);
   installSkinTraceConsoleBridge(bootBag);
@@ -230,6 +233,8 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
   let core: XiaochaoCoreRuntime | null = null;
   let tipHooksCleanedAfterRuntime = false;
   let runtimeReadyAt: number | null = null;
+  let engineReadyAt: number | null = null;
+  let panel: ReturnType<typeof mountXiaochaoApp> | undefined;
   let coreStartError: unknown = null;
   let startupTimer: number | undefined;
   let nextHallDiagnosticAt = 0;
@@ -237,13 +242,20 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
 
   const probeRuntimeReady = () => {
     const missing = getMissingGameRuntimeDependencies({ globalObject: window });
-    if (missing.length > 0) return missing;
+    if (missing.length > 0) {
+      engineReadyAt = null;
+      return missing;
+    }
     const globalObject = window as LayaRuntimeWindow;
     if (!globalObject.Laya) return ['LayaRuntime'];
     const locator = createLayaObjectLocator(globalObject);
-    if (locator.gameScene()) return [];
-    if (!isXiaochaoGameplayUiReady(locator, globalObject)) return ['GameHallUi'];
-    return [];
+    if (locator.gameScene() || isXiaochaoGameplayUiReady(locator, globalObject)) return [];
+    if (!globalObject.Laya.stage || configStore.account() === NO_CONFIG_ACCOUNT) {
+      engineReadyAt = null;
+      return ['GameHallUi'];
+    }
+    engineReadyAt ??= Date.now();
+    return shouldForcePanelMountOnFirstPage(locator, globalObject, engineReadyAt) ? [] : ['GameHallUi'];
   };
 
   /**
@@ -256,6 +268,7 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
     configStore.syncAccount();
     startupStatus.account = configStore.account();
     accountConfigSync.checkAccount();
+    startReadyAccountActions();
     const missing = probeRuntimeReady();
     startupStatus.missing = missing;
     if (missing.includes('GameHallUi') && Date.now() >= nextHallDiagnosticAt) {
@@ -274,11 +287,6 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
     } else if (startupStatus.accountProbe) {
       delete startupStatus.accountProbe;
     }
-    // 核心已经在跑且账号已读到：即使当前界面不被识别成标准大厅/牌局
-    //（例如演武军争的房间内），也要装配账号动作，房间内的坐下/点将/开局才能执行。
-    if (core && configStore.account() !== NO_CONFIG_ACCOUNT && !accountConfigSync.awaitingServer()) {
-      core.startAccountActions();
-    }
     if (!gameReady) {
       if (!core) startupStatus.state = 'waiting';
       return;
@@ -294,28 +302,29 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
         return;
       }
       try {
-        const started = startXiaochaoCore(platform, lifecycle, configStore, accountConfigSync);
-        // 面板几何先用当前账号的本地值。云同步更新配置仓库时无需重挂面板。
-        started.mountPanelShell();
-        core = started;
+        core = startXiaochaoCore(platform, lifecycle, configStore, accountConfigSync);
       } catch (error) {
         // 启动到一半失败时，已经装上的功能还在；再试一次会把它们叠装一遍，背景等会反复重画闪屏。
         coreStartError = error;
         startupStatus.state = 'failed';
         startupStatus.error = String((error as Error)?.message ?? error);
+        setAutoBotInstallError(String(startupStatus.error));
         console.error('[xiaochao] 启动失败', error);
         return;
       }
+      startReadyAccountActions();
     }
     if (!tipHooksCleanedAfterRuntime) {
       tipHooksCleanedAfterRuntime = true;
       disposeOrphanTipStayHooks(window);
     }
-    core.mountPanelShell();
+    panel = core.mountPanelShell();
+    if (!panel?.panelElement.isConnected) return;
+    panelObserver.disconnect();
+    panelObserver.observe(document.documentElement, { childList: true });
+    panelObserver.observe(document.body, { childList: true });
+    panelObserver.observe(panel.rootElement, { childList: true });
     startupStatus.state = 'ready';
-    if (configStore.account() !== NO_CONFIG_ACCOUNT && !accountConfigSync.awaitingServer()) {
-      core.startAccountActions();
-    }
   };
 
   // 先装瘦桥，供注入早期调试；core 就绪后会再装一次带完整 getter 的桥
@@ -343,13 +352,20 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
     // 慢速补查，直到账号动作装好；装好后不再轮询。
     const pending = !core || !core.accountActionsStarted();
     startupStatus.accountActions = !core ? 'none' : pending ? 'pending' : 'started';
-    setAutoBotBootstrapState(`账号 ${configStore.account()}，装配 ${startupStatus.accountActions}`);
-    if (pending) {
+    setAutoBotBootstrapState(configStore.account() === NO_CONFIG_ACCOUNT ? '等待读取游戏账号'
+      : accountConfigSync.awaitingServer() ? '正在同步云配置' : pending ? '正在启动账号功能' : '账号功能已启动');
+    if (pending || !panel?.panelElement.isConnected) {
       startupTimer = window.setTimeout(checkStartup, core ? ACCOUNT_SESSION_SYNC_MS : PANEL_STARTUP_CHECK_MS);
     }
   }
 
+  const panelObserver = new MutationObserver(() => {
+    if (lifecycle.disposed || panel?.panelElement.isConnected || startupTimer !== undefined) return;
+    startupStatus.state = 'waiting';
+    startupTimer = window.setTimeout(checkStartup, PANEL_STARTUP_CHECK_MS);
+  });
   lifecycle.register(() => {
+    panelObserver.disconnect();
     if (startupTimer !== undefined) window.clearTimeout(startupTimer);
   });
   checkStartup();
@@ -357,9 +373,8 @@ export function bootstrapXiaochao(platform: PlatformAdapter): void {
   // 页面回到前台时补一次账号同步与面板自愈，不再 1s 轮询。
   const onVisibilityChange = () => {
     if (document.visibilityState !== 'visible' || lifecycle.disposed || !core) return;
-    syncAccountSession();
-    accountConfigSync.checkAccount();
-    core.mountPanelShell();
+    if (startupTimer !== undefined) window.clearTimeout(startupTimer);
+    checkStartup();
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
   lifecycle.register(() => document.removeEventListener('visibilitychange', onVisibilityChange));
@@ -496,7 +511,7 @@ function startXiaochaoCore(
     officialBackground: configStore.get('skin.officialBackground') === true
   });
   lifecycle.register(officialBackground.dispose);
-  lifecycle.register(installRuntimeSearchController());
+  lifecycle.register(installRuntimeSearchController({ cardConfigSource }));
   lifecycle.register(installBlessRateController({ cardConfigSource }));
   const secKill = installSecKillController();
   lifecycle.register(secKill.dispose);
@@ -594,6 +609,7 @@ function startXiaochaoCore(
       if (/ClientLoginRep/i.test(className)) {
         try {
           configStore.syncAccount();
+          configStore.reset(AUTO_BOT_ENABLED_KEY);
           accountConfigSync.checkAccount();
         } catch (error) {
           console.warn('[xiaochao] 登录后账号同步失败', error);

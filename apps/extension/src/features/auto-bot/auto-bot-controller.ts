@@ -21,13 +21,14 @@ import { locateTableScene, readSelfUserId } from '../auto-hg/auto-hg-runtime.ts'
 import { locateGameScene } from '../seat-display/game-scene-locator.ts';
 import { isSelfOperationWindow } from './auto-bot-actions.ts';
 import { readSelfSeatId } from './auto-bot-leave.ts';
-import { emptyRoomSession, runAutoBotHall, runAutoBotTable, sceneSwitchPending } from './auto-bot-rooms.ts';
+import { emptyRoomSession, rememberTaskRoom, runAutoBotHall, runAutoBotTable, sceneSwitchPending } from './auto-bot-rooms.ts';
 import { createAutoBotPlayContext, runAutoBotDeal, type AutoBotPlayContext } from './auto-bot-play.ts';
 import { createAiHelpSettingsPatch } from './auto-bot-ai-help.ts';
 import { createRandomBaiShengRecord } from './auto-bot-random-baisheng.ts';
 import { createAutoBotWinTask, type AutoBotWinTaskStatus } from './auto-bot-win-task.ts';
 import type { CardConfigSource } from '../../adapters/card-config-source.ts';
 import { createAutoBotWatchdog, isConfirmedServerTrustee } from './auto-bot-watchdog.ts';
+import { isTrusteeOnlyMode } from './auto-bot-mode.ts';
 import { createAutoBotUiHooks } from './auto-bot-ui-hooks.ts';
 import { everyInterval } from '../../runtime/shared-ticker.ts';
 import { autoBotDay, readAutoBotWinSeconds } from './auto-bot-progress.ts';
@@ -36,7 +37,7 @@ import {
   AUTO_BOT_TAVERN_OPTIONS
 } from './auto-bot-tavern.ts';
 import {
-  clickFirstGeneral,
+  clickBestGeneral,
   clickRandomIncompleteGeneral,
   clickPreferredGeneral,
   findGeneralWindows,
@@ -63,6 +64,7 @@ export interface AutoBotStatus {
 }
 
 export interface AutoBotController {
+  readAchievements(): Promise<import('./auto-bot-win-task.ts').AchievementStat[]>;
   dispose(): void;
   filterMessage(payload: UnknownRecord, className: string): void;
   getStatus(): AutoBotStatus;
@@ -98,6 +100,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       const mode = configStore.get('autoBot.winMode');
       return mode === 'directed' || mode === 'officer' ? mode : null;
     },
+    reuseDianJiang: () => configStore.get('autoBot.reuseDianJiang'),
     getConfig: (mode) => options.cardConfigSource?.getAutoBotTaskData?.(mode) ?? null,
     onOfficerUpdated: () => publishStatus(false),
     getGeneralName: (id) => options.cardConfigSource?.getGeneralName(id) ?? null,
@@ -141,6 +144,10 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
   let gameWinBaseline = 0;
   /** 任务数据日期；空串表示还没收到今天的任务回包，不能读缓存的旧进度。 */
   let taskDataDay = '';
+  function trusteeOnly(): boolean {
+    return isTrusteeOnlyMode(configStore);
+  }
+
   const uiHooks = createAutoBotUiHooks({
     locator,
     globalObject,
@@ -174,6 +181,11 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
     switch (phase) {
       case 'settlement': return '等待结算';
       case 'game':
+        if (trusteeOnly()) {
+          const status = watchdog.status();
+          if (status === 'confirmed') return '游戏托管中';
+          return status === 'degraded' ? '托管未确认' : '等待游戏托管';
+        }
         if (play.modeFlag === AUTO_BOT_MODE_FLAG_HUANG_GAI || play.mode === 'huangGai') return '盖主速苦';
         if (configStore.get(AUTO_BOT_MODE_KEY) === 'wins') return '刷胜场';
         if (watchdog.status() === 'confirmed' || watchdog.status() === 'requested') return '托管中';
@@ -182,7 +194,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
         if (play.decision?.status === 'executing-official') return '执行小杀推荐';
         return '对局小杀优先';
       case 'table': return session.tableMessage || '牌桌准备中';
-      case 'lobby': return configStore.get(AUTO_BOT_MODE_KEY) === 'huangGai' ? '请进入大号创建的房间' : '大厅等待可挂机场景';
+      case 'lobby': return session.recoveryMessage || (configStore.get(AUTO_BOT_MODE_KEY) === 'huangGai' ? '请进入大号创建的房间' : '大厅等待可挂机场景');
       default: return '已停止';
     }
   }
@@ -299,7 +311,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       ...createAutoBotPlayContext(),
       modeFlag: configStore.get(AUTO_BOT_MODE_KEY) === 'huangGai'
         ? AUTO_BOT_MODE_FLAG_HUANG_GAI : AUTO_BOT_MODE_FLAG_NORMAL,
-      huangGaiSlow: configStore.get(AUTO_BOT_HUANG_GAI_SPEED_KEY) === 'slow'
+      huangGaiWaitSeconds: huangGaiWaitSeconds()
     };
   }
 
@@ -317,7 +329,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
 
   /** 游戏事件与已发出动作后补一拍，合并调度；有反馈立即继续，无反馈仍由状态机限制重试。 */
   function scheduleDeal(delay = 0): void {
-    if (dealScheduled || disposed || !enabled) return;
+    if (dealScheduled || disposed || !enabled || trusteeOnly()) return;
     dealScheduled = true;
     const expectedRun = runId;
     const expectedAccount = account;
@@ -330,13 +342,27 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
     timers.add(timer);
   }
 
+  function ensureGameTrustee(): void {
+    if (disposed || !enabled || !trusteeOnly() || configStore.account() !== account || sceneSwitchPending(globalObject)) return;
+    const scene = gameSceneRecord();
+    const now = Date.now();
+    if (!scene || (settlementSeen && !recoverSettlement(now))) return;
+    watchdog.ensureTrustee(now, scene);
+  }
+
   function startTimers(): void {
     if (pollTimer === null) {
       pollTimer = globalObject.setInterval(tick, options.pollIntervalMs ?? AUTO_BOT_POLL_MS);
     }
+    if (trusteeOnly()) {
+      stopWatchdog ??= everyInterval('大号游戏托管', AUTO_BOT_WATCHDOG_MS, ensureGameTrustee, {}, globalObject);
+      ensureGameTrustee();
+      return;
+    }
     if (stopWatchdog === null) {
       stopWatchdog = everyInterval('自动挂机对局看门狗', AUTO_BOT_WATCHDOG_MS, () => {
         if (disposed || !enabled || configStore.account() !== account || !gameSceneRecord()) return;
+        if (trusteeOnly()) return;
         uiHooks.bind();
         deal();
       }, {}, globalObject);
@@ -345,7 +371,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       // 窗口扫描只处理局内弹窗；出牌本身由对局看门狗和游戏事件驱动，避免同一推荐被高频重复点击。
       stopPlayWindowPoll = everyInterval('自动挂机出牌窗口', AUTO_BOT_WINDOW_SCAN_MS, () => {
         if (disposed || !enabled || configStore.account() !== account) return;
-        if (!gameSceneRecord() || sceneSwitchPending(globalObject)) return;
+        if (trusteeOnly() || !gameSceneRecord() || sceneSwitchPending(globalObject)) return;
         const context = locator.gameContext();
         const scene = gameSceneRecord();
         const self = asRecord(scene?.SelfSeatUi) ?? asRecord(scene?.selfSeatUi);
@@ -367,9 +393,19 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
     gameWinBaseline = dailyProgress().winSeconds;
   }
 
+  function usesTaskRoom(): boolean {
+    const mode = configStore.get(AUTO_BOT_MODE_KEY);
+    return mode === 'huangGai' || (mode === 'wins' && configStore.get('autoBot.winMode') === 'officer');
+  }
+
   function beginGame(): void {
     cancelRun();
     resetSettlementForNewGame();
+    if (enabled && usesTaskRoom()) {
+      session.recovery = undefined;
+      session.recoveryMessage = '';
+      rememberTaskRoom(locator, session);
+    }
     resumeAt = 0;
     refreshProgress(false);
     if (enabled && !stopIfTargetDone()) {
@@ -384,6 +420,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
   function syncEnabled(): void {
     const wasEnabled = enabled;
     const accountChanged = account !== configStore.account();
+    if (accountChanged) winTask.cancelReport();
     cancelRun();
     randomBaiSheng.reset();
     stopPending = false;
@@ -421,10 +458,10 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
     play = {
       ...play,
       modeFlag: mode === 'huangGai' ? AUTO_BOT_MODE_FLAG_HUANG_GAI : AUTO_BOT_MODE_FLAG_NORMAL,
-      huangGaiSlow: configStore.get(AUTO_BOT_HUANG_GAI_SPEED_KEY) === 'slow',
+      huangGaiWaitSeconds: huangGaiWaitSeconds(),
       huangGaiBurn: false
     };
-    if (enabled) aiHelpSettings.apply();
+    if (enabled && !trusteeOnly()) aiHelpSettings.apply();
     else aiHelpSettings.restore();
     // 重新开启时不沿用上一轮的结算等待；牌局中途开启还要清掉上一局留下的结算标记。
     if (enabled && !wasEnabled) {
@@ -456,6 +493,9 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
     }
     settlementSeen = true;
     settlementAt = Date.now();
+    if (enabled && usesTaskRoom() && session.originalRoom) {
+      session.recovery = { settledAt: settlementAt, attempts: 0 };
+    }
     if (configStore.get(AUTO_BOT_MODE_KEY) === 'wins' && configStore.get('autoBot.winMode') === 'random') {
       randomBaiSheng.reset();
     }
@@ -522,11 +562,11 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
             message: randomBaiSheng.winCounts ? '随机百胜：身份场胜场' : '战绩未读全，使用普通选将',
             generalId: id, generalName: options.cardConfigSource?.getGeneralName(id) || `武将 ${id}`,
             current: randomBaiSheng.winCounts?.get(id) ?? null,
-            target: 100, remaining: null
+            target: 100
           };
         }
         else if (wins && winTask.generalId) result = clickPreferredGeneral(win, winTask.generalId, later, () => !sceneSwitchPending(globalObject), true);
-        else result = clickFirstGeneral(win, later, () => !sceneSwitchPending(globalObject));
+        else result = clickBestGeneral(win, later, () => !sceneSwitchPending(globalObject));
         if (result === 'picked') selectedAny = true;
       }
     }
@@ -545,7 +585,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       randomBaiSheng.tick();
       if (!randomWinTask?.generalId) randomWinTask = {
         message: randomBaiSheng.completedIds ? '战绩已读取，等待本局选将' : '正在读取身份场武将战绩',
-        generalId: null, generalName: '', current: null, target: 100, remaining: null
+        generalId: null, generalName: '', current: null, target: 100
       };
     }
     if (wins && !randomWins) winTask.tick();
@@ -577,13 +617,13 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       || (session.countryCreateAt > 0 && now - session.countryCreateAt < AUTO_BOT_CREATE_WINDOW_WAIT_MS);
     if (now - lastHallAt >= (waitingCreateWindow ? AUTO_BOT_CREATE_WINDOW_POLL_MS : AUTO_BOT_HALL_MS)) {
       lastHallAt = now;
-      session = runAutoBotHall(locator, globalObject, session, now, { huangGai, wins });
+      session = runAutoBotHall(locator, globalObject, session, now, { huangGai, wins, taskRoom: usesTaskRoom() });
     }
     if (now - lastTableAt >= AUTO_BOT_TABLE_MS) {
       lastTableAt = now;
       const previousStart = session.lastStartAt;
       session = runAutoBotTable(locator, globalObject, session, {
-        baiSheng: false, huangGai, wins, schedule: later,
+        baiSheng: false, huangGai, wins, taskRoom: usesTaskRoom(), schedule: later,
         prepareWin: wins && !randomWins ? () => {
           const scene = locateTableScene(globalObject);
           return !!scene && winTask.prepare(scene);
@@ -599,10 +639,10 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
     if (sceneSwitchPending(globalObject)) return;
     const scene = gameSceneRecord();
     if (!scene) return;
-    // 设置对象在登录后才可用；进局后补一次，避免刚开始挂机时还没拿到 SettingManager。
-    aiHelpSettings.apply();
     const now = Date.now();
     if (settlementSeen && !recoverSettlement(now)) return;
+    if (trusteeOnly()) return;
+    aiHelpSettings.apply();
 
     // 部分包体的回合协议缺少座位号；用本人 InOwnRound 上升沿补足新回合识别和托管交还。
     const self = asRecord(scene.SelfSeatUi) ?? asRecord(scene.selfSeatUi);
@@ -617,15 +657,16 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
 
     // 离开/非可靠托管时服务端接管不可靠。热更新或刷新后新实例不认识上一轮点的托管，
     // 会一直按降级托管处理而不出牌；本人操作窗出现时先交还一次，冷却内不重复点。
+    const slowHuangGai = play.modeFlag === AUTO_BOT_MODE_FLAG_HUANG_GAI && play.huangGaiWaitSeconds > 0;
     if (now - lastTrusteeRecoveryAt >= AUTO_BOT_TRUSTEE_COOLDOWN_MS
-      && isSelfOperationWindow({
+      && ((slowHuangGai && isConfirmedServerTrustee(seat)) || isSelfOperationWindow({
         remainValue: self?.RemainValue ?? self?.remainValue,
         inOwnRound,
         lastProtocolAskTargetIsMe: locator.gameContext()?.LastProtocolAskTargetIsMe
           ?? locator.gameContext()?.lastProtocolAskTargetIsMe
-      })) {
-      lastTrusteeRecoveryAt = now;
-      if (watchdog.releaseUnreliableTrustee()) {
+      }))) {
+      if (watchdog.releaseUnreliableTrustee(slowHuangGai)) {
+        lastTrusteeRecoveryAt = now;
         play = { ...play, decision: null, phase: 0, proactiveSkillTurn: -1 };
         publishStatus(true);
         return;
@@ -671,9 +712,15 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
   // 模式切换统一走 syncEnabled；未接入的刷胜场会关闭执行开关。
   cleanups.push(configStore.subscribe(AUTO_BOT_MODE_KEY, syncEnabled));
   cleanups.push(configStore.subscribe('autoBot.winMode', syncEnabled));
-  cleanups.push(configStore.subscribe(AUTO_BOT_HUANG_GAI_SPEED_KEY, () => {
-    play = { ...play, huangGaiSlow: configStore.get(AUTO_BOT_HUANG_GAI_SPEED_KEY) === 'slow' };
-  }));
+  function huangGaiWaitSeconds() {
+    return configStore.get(AUTO_BOT_HUANG_GAI_SPEED_KEY) === 'slow'
+      ? configStore.get('autoBot.huangGaiEndMinutes') * AUTO_BOT_SECONDS_PER_MINUTE - 5 : 0;
+  }
+  function syncHuangGaiWait() {
+    play = { ...play, huangGaiWaitSeconds: huangGaiWaitSeconds() };
+  }
+  cleanups.push(configStore.subscribe(AUTO_BOT_HUANG_GAI_SPEED_KEY, syncHuangGaiWait));
+  cleanups.push(configStore.subscribe('autoBot.huangGaiEndMinutes', syncHuangGaiWait));
   cleanups.push(configStore.subscribe(AUTO_BOT_TARGET_MINUTES_KEY, () => {
     if (enabled) {
       stopIfTargetDone();
@@ -693,6 +740,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       return;
     }
 
+    if (trusteeOnly()) return;
     const selfId = readSelfSeatId(locator, globalObject);
     let resetStall = false;
     let shouldSchedule = false;
@@ -803,6 +851,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       });
       finishGame();
     },
+    readAchievements: winTask.readAchievements,
     getStatus() {
       return buildStatus();
     },
@@ -812,6 +861,7 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
       return () => statusListeners.delete(listener);
     },
     dispose() {
+      winTask.cancelReport();
       winTask.clearOfficer();
       winTask.reset();
       randomBaiSheng.reset();

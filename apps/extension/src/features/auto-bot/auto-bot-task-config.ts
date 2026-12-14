@@ -3,8 +3,10 @@ export interface AutoBotTaskConfig {
   achievements: readonly {
     id: number;
     generalId: number;
+    description?: string;
     criteria: readonly { id: number; count: number }[];
   }[];
+  skillAchievements?: readonly { id: number; generalId: number; description: string }[];
   officerTasks: readonly {
     id: number;
     taskId: number;
@@ -27,12 +29,21 @@ const positive = (value: unknown): number | null => {
 /** 对照 1.7.07 的百胜和武将专精配置：精确 flags=0x800，官阶任务按 taskid 关联。 */
 export function buildAutoBotTaskConfig(achievementRaw: unknown, officerRaw: unknown, questRaw: unknown): AutoBotTaskConfig {
   const achievements: AutoBotTaskConfig['achievements'][number][] = [];
+  const skillAchievements: NonNullable<AutoBotTaskConfig['skillAchievements']>[number][] = [];
   for (const raw of rows(record(record(achievementRaw).AchievementAll).Achievement)) {
     const row = record(raw);
     const attributes = { ...row, ...record(row._attributes) };
     const id = positive(attributes.Id ?? attributes.id);
     const generalId = positive(attributes.characterId);
-    if (!id || !generalId || Number(attributes.flags) !== 0x800) continue;
+    if (!id || !generalId) continue;
+    const flags = Number(attributes.flags);
+    const description = [attributes.desc, row.desc, attributes.description, attributes.name, row.name]
+      .map(value => typeof value === 'string' ? value.trim() : '')
+      .find(Boolean) ?? '';
+    if (flags === 0x400 || flags === 0x401 || id === 0x4cd) {
+      skillAchievements.push({ id, generalId, description });
+    }
+    if (flags !== 0x800) continue;
     const criteria = rows(row.CriteriaEntry ?? row.criteriaEntry).flatMap((rawCriterion) => {
       const criterion = record(rawCriterion);
       const fields = { ...criterion, ...record(criterion._attributes) };
@@ -40,7 +51,7 @@ export function buildAutoBotTaskConfig(achievementRaw: unknown, officerRaw: unkn
       const count = positive(fields.count);
       return criterionId && count ? [{ id: criterionId, count }] : [];
     });
-    if (criteria.length) achievements.push({ id, generalId, criteria });
+    if (criteria.length) achievements.push({ id, generalId, criteria, description });
   }
 
   const quests = new Map<number, { generalId: number; required: number }>();
@@ -70,5 +81,5 @@ export function buildAutoBotTaskConfig(achievementRaw: unknown, officerRaw: unkn
     }
   }
   officerTasks.sort((a, b) => a.level - b.level || a.id - b.id);
-  return { achievements, officerTasks };
+  return { achievements, skillAchievements, officerTasks };
 }

@@ -5,7 +5,17 @@
  * 统一在这里做多别名兼容，出牌逻辑不再散落字段判断。
  */
 
-import { AUTO_BOT_AI_CLIENT_ID_THRESHOLD, AUTO_BOT_BULK_BUTTON_NAMES } from '../../const/auto-bot.ts';
+import {
+  AUTO_BOT_AI_CLIENT_ID_THRESHOLD,
+  AUTO_BOT_BULK_BUTTON_NAMES,
+  AUTO_BOT_CANCEL_OPTION_LABELS,
+  AUTO_BOT_CANCEL_OPTION_NAMES,
+  AUTO_BOT_CANCEL_SEND_DATA,
+  AUTO_BOT_CARD_BASE_TYPE_JINNANG,
+  AUTO_BOT_CARD_TYPE_TRICK,
+  AUTO_BOT_CARD_VALUE_PRIORITY,
+  AUTO_BOT_DISCARD_BUTTON_NAME
+} from '../../const/auto-bot.ts';
 
 type UiRecord = Record<string, unknown>;
 
@@ -70,6 +80,65 @@ export function cardNameOf(ui: unknown): string {
   return raw.replace(/[♠♥♣♦0-9AJQK]+$/g, '');
 }
 
+/** 牌名对应的收益分；牌名越靠前分越高，未知牌返回 0。 */
+export function cardValueScore(ui: unknown): number {
+  const name = cardNameOf(ui);
+  if (!name) return 0;
+  const priority: readonly string[] = AUTO_BOT_CARD_VALUE_PRIORITY;
+  const exactIndex = priority.indexOf(name);
+  if (exactIndex >= 0) return priority.length - exactIndex;
+  if (name.endsWith('杀')) {
+    const killIndex = priority.indexOf('杀');
+    return killIndex >= 0 ? priority.length - killIndex : 0;
+  }
+  return 0;
+}
+
+/**
+ * 从候选牌里按收益分挑一张。
+ * preferHigh 为 true 时拿分最高的牌用于拿取或弃置敌方牌，否则拿分最低的牌用于给出或弃置自己的牌；
+ * 分数相同时保持候选顺序，避免每次评估来回换牌。
+ */
+export function pickCardByValue(cards: readonly unknown[], preferHigh: boolean): unknown | null {
+  if (!cards.length) return null;
+  let best = cards[0];
+  let bestScore = cardValueScore(best);
+  for (let index = 1; index < cards.length; index += 1) {
+    const candidate = cards[index];
+    const score = cardValueScore(candidate);
+    if (preferHigh ? score > bestScore : score < bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** 选择弹窗的选项是否表示取消或不发动；取消按钮名、取消文案和取消用的 sendData 都算取消。 */
+export function isCancelSelectorOption(option: unknown): boolean {
+  const record = asRecord(option);
+  if (!record) return false;
+  const name = String(record.name ?? '');
+  if ((AUTO_BOT_CANCEL_OPTION_NAMES as readonly string[]).includes(name)) return true;
+  const data = asRecord(record.data) ?? asRecord(record.Data);
+  const label = String(data?.label ?? record.label ?? record.text ?? '');
+  if (AUTO_BOT_CANCEL_OPTION_LABELS.some((text) => label.includes(text))) return true;
+  return Number(data?.sendData) === AUTO_BOT_CANCEL_SEND_DATA;
+}
+
+/**
+ * 操作栏按钮是否表示取消、结束出牌或放弃。
+ * 出牌阶段的 btnDiscard 是结束出牌，不能当作普通操作按钮提前点击，否则会跳过出牌直接进入弃牌。
+ */
+export function isPassOperationButton(button: unknown): boolean {
+  const record = asRecord(button);
+  if (!record) return false;
+  if (String(record.name ?? '') === AUTO_BOT_DISCARD_BUTTON_NAME) return true;
+  if (isCancelSelectorOption(button)) return true;
+  const label = String(record.label ?? record.text ?? '').replace(/\s+/g, '');
+  return /取消|不出|放弃|结束/.test(label);
+}
+
 /** 牌型 ID：优先 Card.SpellId，缺失时按短名回退到常见值。 */
 export function spellIdOf(ui: unknown): number {
   const card = cardRecord(ui);
@@ -85,6 +154,59 @@ const CARD_NAME_SPELL_IDS: Record<string, number> = {
   '无懈可击': 13,
   '酒': 82
 };
+
+/** 读取牌面技能，兼容牌面 UI 和牌数据两种结构。 */
+function cardSkillOf(ui: unknown): UiRecord | null {
+  const card = cardRecord(ui);
+  if (!card) return null;
+  return asRecord(card.FirstSkill) ?? asRecord(card.firstSkill);
+}
+
+/** 判断牌面是否为锦囊：优先读游戏牌面的锦囊标记，再兼容牌面类型字段。 */
+function isTrickCard(ui: unknown): boolean {
+  const card = cardRecord(ui);
+  if (!card) return false;
+  const skill = cardSkillOf(ui);
+  return card.IsJinNangCard === true
+    || card.isJinNangCard === true
+    || skill?.IsJinNang === true
+    || Number(card.CardBaseType ?? card.cardBaseType) === AUTO_BOT_CARD_BASE_TYPE_JINNANG
+    || Number(card.CardType ?? card.cardType) === AUTO_BOT_CARD_TYPE_TRICK;
+}
+
+/**
+ * 可用锦囊是否因为没有合法目标而打不出去。
+ * 需要选目标的锦囊会亮起，但场上没有可选目标时点下去选不了目标，持续重试会卡住选牌并拖到回合结束。
+ * 用牌面技能自己的目标选择器按当前座位检查是否至少有一个合法目标；
+ * 读不到目标选择器或检查过程报错时返回 false，按能打处理，不跳过正常出牌。
+ */
+export function isTargetlessTrick(cardUi: unknown, seats: unknown[]): boolean {
+  if (!isTrickCard(cardUi)) return false;
+  const skill = cardSkillOf(cardUi);
+  if (!skill) return false;
+  const minTargets = Number(skill.TargetCountMin ?? skill.targetCountMin ?? 0);
+  const maxTargets = Number(skill.TargetCountMax ?? skill.targetCountMax ?? 0);
+  if (!(minTargets > 0) || !(maxTargets > 0)) return false;
+  const gameSeats = seats
+    .map((seat) => asRecord(asRecord(seat)?.seat) ?? asRecord(asRecord(seat)?.Seat))
+    .filter((seat): seat is UiRecord => !!seat);
+  if (!gameSeats.length) return false;
+  try {
+    const selector = asRecord(skill.TargetSelector) ?? asRecord(skill.targetSelector);
+    if (!selector) return false;
+    if (Number(selector.SelectedSeatCount ?? selector.selectedSeatCount ?? 0) > 0) return false;
+    const allowSeat = selector.IsAllowSeat;
+    if (typeof allowSeat !== 'function') return false;
+    const initSelect = selector.InitSelect;
+    if (typeof initSelect === 'function') initSelect.call(selector);
+    for (const seat of gameSeats) {
+      if (allowSeat.call(selector, seat)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function seatRecord(ui: unknown): UiRecord | null {
   const record = asRecord(ui);
@@ -455,8 +577,14 @@ export function clickSeatViaEvent(ui: unknown): boolean {
   return false;
 }
 
-/** 参考 du()：先返回已选牌；没有时全选手牌再返回；仍没有则选中第一张激活牌。 */
-export function selectFirstActivatedCard(container: UiRecord | null): number[] | null {
+/**
+ * 参考 du()：先返回已选牌；没有时全选手牌再返回；仍没有则选中第一张激活牌。
+ * 传入过滤条件时跳过不满足条件的激活牌，也不走会绕过过滤的全选接口。
+ */
+export function selectFirstActivatedCard(
+  container: UiRecord | null,
+  isAllowed?: (card: unknown) => boolean
+): number[] | null {
   if (!container) return null;
   const selectedOf = (items: unknown): number[] => (Array.isArray(items) ? items : [])
     .filter(isSelected)
@@ -464,14 +592,17 @@ export function selectFirstActivatedCard(container: UiRecord | null): number[] |
     .filter((id): id is number => id !== undefined);
   const selected = selectedOf(container.cardUis);
   if (selected.length) return selected;
-  const allSelect = container.AllSelectHandCards;
-  if (typeof allSelect === 'function') {
-    try { allSelect.call(container); } catch { /* 全选失败时继续按第一张激活牌兜底。 */ }
-    const afterAll = selectedOf(container.cardUis);
-    if (afterAll.length) return afterAll;
+  if (!isAllowed) {
+    const allSelect = container.AllSelectHandCards;
+    if (typeof allSelect === 'function') {
+      try { allSelect.call(container); } catch { /* 全选失败时继续按第一张激活牌兜底。 */ }
+      const afterAll = selectedOf(container.cardUis);
+      if (afterAll.length) return afterAll;
+    }
   }
   const activated = container.activatedCardtems;
-  const first = (Array.isArray(activated) ? activated : []).find((item) => !!isActivated(item));
+  const first = (Array.isArray(activated) ? activated : [])
+    .find((item) => !!isActivated(item) && (!isAllowed || isAllowed(item)));
   if (!first) return null;
   const record = asRecord(first);
   if (!record || typeof record.setSelected !== 'function') return null;

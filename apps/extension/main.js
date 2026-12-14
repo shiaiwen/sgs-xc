@@ -289,7 +289,6 @@ async function createWindow() {
 /** 注册 Steam 相关 IPC（Steam ID、成就、语言）与包信息快照。 */
 function initEvent() {
     //require('./script/ipc_main');
-    //require('./script/electron_frame.cjs');
     ipcMain.handle('get-steam-id', (event) => {
         const steamId = client.localplayer.getSteamId();
         console.log(`steamid "${steamId.steamId64}" `);

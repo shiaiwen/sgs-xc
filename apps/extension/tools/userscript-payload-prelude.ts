@@ -4,12 +4,14 @@
  * 给后台下载的那份：第一行写版本号，后面只有小抄本体。
  * 启动代码看本地有没有下好的、比自带更新的版本，有就运行它，没有或出错就运行自带的，任何时候只跑一份。
  */
+import JavaScriptObfuscator from 'javascript-obfuscator';
 import {
   USERSCRIPT_PAYLOAD_BLOCKED_KEY,
   USERSCRIPT_PAYLOAD_DB_NAME,
   USERSCRIPT_PAYLOAD_DB_VERSION,
   USERSCRIPT_PAYLOAD_LOADER_GLOBAL,
   USERSCRIPT_PAYLOAD_MARKER,
+  USERSCRIPT_PAYLOAD_MAX_BYTES,
   USERSCRIPT_PAYLOAD_READ_TIMEOUT_MS,
   USERSCRIPT_PAYLOAD_RECORD_KEY,
   USERSCRIPT_PAYLOAD_STORE_NAME,
@@ -164,14 +166,33 @@ function splitUserscript(source: string): { header: string; body: string } {
   return { header: source.slice(0, headerLength), body: source.slice(headerLength).trim() };
 }
 
-/** 给后台下载的那份：第一行写版本号，后面是小抄本体。 */
-export function buildUserscriptPayload(source: string, version: string): string {
-  return `${USERSCRIPT_PAYLOAD_MARKER}${version}\n${splitUserscript(source).body}\n`;
+function obfuscate(source: string): string {
+  return JavaScriptObfuscator.obfuscate(source, {
+    seed: 8751,
+    compact: true,
+    identifierNamesGenerator: 'hexadecimal',
+    renameGlobals: false,
+    renameProperties: false,
+    stringArray: false,
+    sourceMap: false
+  }).getObfuscatedCode();
+}
+
+/** 转成纯 ASCII，避免查看器按 GBK 等本地编码解析 UTF-8 中文时出现乱码。 */
+function escapeNonAscii(source: string): string {
+  return source.replace(/[^\x00-\x7F]/g, (char) =>
+    `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 /** 装进油猴的那份：小抄本体包进函数，交给启动代码决定运行它还是运行下载好的新版。 */
-export function wrapUserscriptWithPayloadLoader(source: string, version: string): string {
+export function buildUserscriptArtifacts(source: string, version: string) {
   const { header, body } = splitUserscript(source);
   const settings = JSON.stringify(PAYLOAD_SETTINGS);
-  return `${header}\n\n(${runUserscriptPayload.toString()})(${JSON.stringify(version)}, function () {\n${body}\n}, ${settings});\n`;
+  // 主体已由 Terser 压缩改名，只混淆体积很小的启动器，避免全量混淆把脚本撑大数倍。
+  const protectedBody = escapeNonAscii(body);
+  const payload = `${USERSCRIPT_PAYLOAD_MARKER}${version}\n${protectedBody}\n`;
+  if (Buffer.byteLength(payload) > USERSCRIPT_PAYLOAD_MAX_BYTES) throw new Error('油猴热更新包超过大小上限');
+  const loader = escapeNonAscii(obfuscate(`(${runUserscriptPayload.toString()})(${JSON.stringify(version)},runEmbedded,${settings});`));
+  const installed = `${header}\n\n(function(runEmbedded){${loader}})(function(){${protectedBody}});\n`;
+  return { installed, payload };
 }

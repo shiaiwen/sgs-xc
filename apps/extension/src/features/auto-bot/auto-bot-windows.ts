@@ -1,7 +1,7 @@
 /**
  * 自动托管窗口处理：点将窗选将、结算/MVP 等干扰窗关闭、局内额外弹窗点击。
  * 五谷/选牌/多选/晋岚会优先读取窗口自己的 onAiHelp 与 CurStepHelpData，
- * 官方推荐优先，窗口没有官方选择时才本地兜底；观星直接点原生确定。
+ * 官方推荐优先，窗口没有官方选择时按牌值、阵营和武将质量兜底；观星直接点原生确定。
  */
 
 import type { LayaObjectLocator, LayaRuntimeWindow } from '../../adapters/laya-object-locator.ts';
@@ -10,6 +10,7 @@ import { locateGameScene } from '../seat-display/game-scene-locator.ts';
 import {
   AUTO_BOT_GENERAL_CONFIRM_MS,
   AUTO_BOT_GENERAL_RETRY_MS,
+  AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS,
   AUTO_BOT_WINDOW_OFFICIAL_WAIT_MS
 } from '../../const/auto-bot.ts';
 import { firstSelectableGeneral, readHelpRequest } from './auto-bot-actions.ts';
@@ -19,6 +20,7 @@ import {
   cardIdOf,
   isEnabled,
   isRecordVisible,
+  pickCardByValue,
   uiId
 } from './auto-bot-ui.ts';
 
@@ -213,6 +215,122 @@ export function preferWindowEffectChoices(win: unknown, localChoices: unknown[])
 /* 通用窗口                                                                    */
 /* -------------------------------------------------------------------------- */
 
+/** 汇总选将卡和化身卡上可能承载武将信息的对象，兼容不同窗口的字段名。 */
+function generalInfoRecords(item: unknown): UnknownRecord[] {
+  const card = asRecord(item);
+  if (!card) return [];
+  const inner = asRecord(card.Card) ?? asRecord(card.card);
+  return [
+    asRecord(card.generalInfo),
+    asRecord(card.GeneralInfo),
+    asRecord(card.vo),
+    asRecord(inner?.generalInfo),
+    asRecord(inner?.GeneralInfo)
+  ].filter((entry): entry is UnknownRecord => !!entry);
+}
+
+/** 读取候选武将的编号；选将窗和化身窗都按牌面编号或武将信息里的编号匹配。 */
+function generalIdOfItem(item: unknown): number {
+  const card = asRecord(item);
+  if (!card) return 0;
+  const inner = asRecord(card.Card) ?? asRecord(card.card);
+  const sources = [
+    ...generalInfoRecords(item),
+    card,
+    ...(inner ? [inner] : [])
+  ];
+  for (const source of sources) {
+    const value = Number(source.itemId ?? source.ItemID ?? source.generalId ?? source.GeneralID
+      ?? source.CardId ?? source.CardID ?? source.cardId);
+    if (Number.isSafeInteger(value) && value > 0) return value;
+  }
+  return 0;
+}
+
+/** 武将稀有度；选将和化身在没有胜率标记时按它从高到低选择。 */
+function generalQualityOf(item: unknown): number {
+  const card = asRecord(item);
+  if (!card) return 0;
+  const inner = asRecord(card.Card) ?? asRecord(card.card);
+  const sources = [
+    ...generalInfoRecords(item),
+    ...(inner ? [inner] : []),
+    card
+  ];
+  for (const source of sources) {
+    const value = Number(source.quality ?? source.Quality);
+    if (Number.isFinite(value) && value > 0) return value;
+  }
+  return 0;
+}
+
+/** 选将卡上游戏自己标出的胜率分；没有显示胜率标记时返回 -1。 */
+function generalWinRateScore(item: unknown): number {
+  const card = asRecord(item);
+  if (!card) return -1;
+  const background = asRecord(card.winRateBg) ?? asRecord(card.WinRateBg);
+  const text = asRecord(card.winRateTf) ?? asRecord(card.WinRateTf);
+  if (!background || background.visible !== true || !text || text.visible !== true) return -1;
+  const rawText = String(text.text ?? '').trim() || String(text.innerHTML ?? '');
+  const raw = rawText.replace(/[^\d.]/g, '');
+  const value = Number(raw);
+  return raw !== '' && Number.isFinite(value) ? value : 100;
+}
+
+/** 选将卡是否可选：排除不可选、已关闭、其他座位的卡，并确认能读出武将编号或名称。 */
+function isSelectableGeneralItem(item: unknown): boolean {
+  const card = asRecord(item);
+  if (!card || card.destroyed || card.CanSelect === false || card.visible === false
+    || card.IsOtherSeat === true || card.CloseGeneral === true || card.Card === null) return false;
+  const info = generalInfoRecords(item);
+  return generalIdOfItem(item) > 0
+    || info.some((entry) => String(entry.itemName ?? entry.ItemName ?? '').trim().length > 0)
+    || String(card.name ?? '').trim().length > 0;
+}
+
+/**
+ * 选将候选排序：已预选或点将的武将最优先，其次是游戏标出的胜率武将，再按稀有度从高到低；
+ * 其余候选保持原顺序，保证点击失败时还能依次尝试其他武将。
+ */
+function rankGeneralCandidates(windowInstance: UnknownRecord): unknown[] {
+  const list = Array.isArray(windowInstance.generalUis) ? windowInstance.generalUis as unknown[] : [];
+  const selectable = list.filter(isSelectableGeneralItem);
+  if (!selectable.length) return [];
+  // 优先只在当前窗口确实能走原点击路径的武将里排序；点击方式不支持的卡留到最后兜底尝试。
+  const clickable = selectable.filter((item) => (
+    typeof windowInstance.onClickGeneralCard === 'function'
+    || typeof asRecord(item)?.onClickGeneralCard === 'function'
+  ));
+  const pool = clickable.length ? clickable : selectable;
+  const ordered: unknown[] = [];
+  const pushUnique = (item: unknown | null | undefined): void => {
+    if (item && !ordered.includes(item)) ordered.push(item);
+  };
+  const preferredIds = [
+    windowInstance.selectGeneralID,
+    windowInstance.mineSelectId,
+    windowInstance.minePreSelectId
+  ].map(Number).filter((value) => Number.isFinite(value) && value > 0);
+  for (const id of preferredIds) {
+    pushUnique(pool.find((item) => generalIdOfItem(item) === id));
+  }
+  pushUnique(pool.find((item) => {
+    const card = asRecord(item);
+    return card?.dianJiangSk === true || card?.DianJiangSk === true;
+  }));
+  pool
+    .map((item, index) => ({ item, index, score: generalWinRateScore(item) }))
+    .filter((entry) => entry.score >= 0)
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .forEach((entry) => pushUnique(entry.item));
+  pool
+    .map((item, index) => ({ item, index, score: generalQualityOf(item) }))
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .forEach((entry) => pushUnique(entry.item));
+  selectable.forEach((item) => pushUnique(item));
+  return ordered;
+}
+
 function clickGeneralUi(
   windowInstance: UnknownRecord,
   picked: unknown,
@@ -270,13 +388,24 @@ function clickGeneralUi(
   }
 }
 
-export function clickFirstGeneral(
+/**
+ * 普通模式选将：按预选点将、游戏标出的胜率武将、稀有度依次挑选。
+ * 最优候选点击失败时，本窗口后续退回原来的第一张可选武将，避免反复尝试无法点选的卡。
+ */
+export function clickBestGeneral(
   windowInstance: UnknownRecord,
   schedule?: (callback: () => void, delay: number) => void,
   canAct?: () => boolean
 ): 'picked' | 'skipped' | 'missing' {
   if (windowInstance.destroyed || windowInstance.visible === false) return 'skipped';
-  return clickGeneralUi(windowInstance, firstSelectableGeneral(windowInstance.generalUis), schedule, canAct);
+  if (windowInstance.__xcAutoBotBestGeneralFallback === true) {
+    return clickGeneralUi(windowInstance, firstSelectableGeneral(windowInstance.generalUis), schedule, canAct);
+  }
+  const picked = rankGeneralCandidates(windowInstance)[0]
+    ?? firstSelectableGeneral(windowInstance.generalUis);
+  const result = clickGeneralUi(windowInstance, picked, schedule, canAct);
+  if (result === 'missing') windowInstance.__xcAutoBotBestGeneralFallback = true;
+  return result;
 }
 
 /** 只从本局展示且未满百胜的武将里随机选；点选路径不会使用点将卡。 */
@@ -286,19 +415,18 @@ export function clickRandomIncompleteGeneral(
   schedule?: (callback: () => void, delay: number) => void,
   canAct?: () => boolean
 ): 'picked' | 'skipped' | 'missing' {
-  if (!completedIds) return clickFirstGeneral(windowInstance, schedule, canAct);
+  if (!completedIds) return clickBestGeneral(windowInstance, schedule, canAct);
   const list = Array.isArray(windowInstance.generalUis) ? windowInstance.generalUis : [];
   const candidates = list.filter((item) => {
-    const card = asRecord(item);
-    if (!card || card.CanSelect === false || card.visible === false || card.destroyed || card.IsOtherSeat || card.CloseGeneral || card.Card === null) return false;
-    const info = asRecord(card.generalInfo) ?? asRecord(card.GeneralInfo) ?? asRecord(card.vo);
-    const id = Number(asRecord(card.Card)?.CardId ?? info?.itemId ?? info?.ItemID ?? info?.generalId ?? info?.GeneralID
-      ?? card.CardID ?? card.generalId ?? card.GeneralID);
-    return Number.isSafeInteger(id) && id > 0 && !completedIds.has(id);
+    if (!isSelectableGeneralItem(item)) return false;
+    const id = generalIdOfItem(item);
+    return id > 0 && !completedIds.has(id);
   });
   const cached = windowInstance.__xcAutoBotRandomGeneralUi;
   const picked = candidates.includes(cached) ? cached
-    : candidates[Math.floor(Math.random() * candidates.length)] ?? firstSelectableGeneral(list);
+    : candidates[Math.floor(Math.random() * candidates.length)]
+      ?? rankGeneralCandidates(windowInstance)[0]
+      ?? firstSelectableGeneral(list);
   windowInstance.__xcAutoBotRandomGeneralUi = picked;
   return clickGeneralUi(windowInstance, picked, schedule, canAct);
 }
@@ -314,12 +442,11 @@ export function clickPreferredGeneral(
   if (windowInstance.destroyed || windowInstance.visible === false) return 'skipped';
   const list = Array.isArray(windowInstance.generalUis) ? windowInstance.generalUis : [];
   const picked = list.find((item) => {
+    if (!isSelectableGeneralItem(item)) return false;
     const record = asRecord(item);
-    if (!record || record.CanSelect === false || record.visible === false || record.destroyed || record.IsOtherSeat || record.CloseGeneral || record.Card === null) return false;
-    const info = asRecord(record.generalInfo) ?? asRecord(record.GeneralInfo) ?? asRecord(record.vo);
-    const value = Number(asRecord(record.Card)?.CardId ?? info?.itemId ?? info?.ItemID ?? info?.generalId ?? info?.GeneralID
-      ?? record.CardID ?? record.generalId ?? record.GeneralID);
-    const name = String(info?.itemName ?? info?.ItemName ?? record.name ?? '').trim();
+    const info = generalInfoRecords(item)[0];
+    const value = generalIdOfItem(item);
+    const name = String(info?.itemName ?? info?.ItemName ?? record?.name ?? '').trim();
     return (Number.isFinite(value) && value === generalId) || (!requireTarget && name === '黄盖');
   });
   return clickGeneralUi(windowInstance, picked ?? (requireTarget ? null : firstSelectableGeneral(windowInstance.generalUis)), schedule, canAct);
@@ -371,7 +498,7 @@ export function handleTongBoWindow(locator: LayaObjectLocator): boolean {
   return true;
 }
 
-/** 化身必须先选武将、再选技能；界左慈的重置窗口则跳过，保留已有化身。 */
+/** 化身先选武将、再选技能；界左慈重置化身窗口直接取消，保留已有化身。 */
 export function handleHuaShenWindows(locator: LayaObjectLocator): boolean {
   for (const name of ['HuaShenCardWindow', 'HuaShenChangeWindow']) {
     const win = locator.window(name) ?? locator.findWindows(name)[0];
@@ -395,12 +522,20 @@ export function handleHuaShenWindows(locator: LayaObjectLocator): boolean {
         return true;
       }
       const generals = Array.isArray(win.generalList) ? win.generalList : [];
-      const general = generals.map(asRecord).find((item) => {
-        const skills = asRecord(item?.Card)?.Skills;
-        return item && !item.destroyed && item.visible !== false && item.mouseEnabled !== false
-          && Array.isArray(skills) && skills.some((skill) => skill && !skill.IsJueXingSkill
-            && !skill.IsXianDingSkill && !skill.IsYINNISkill && skill.IsZhuGong === 0);
-      });
+      let general: UnknownRecord | null = null;
+      let bestQuality = -1;
+      for (const item of generals) {
+        const record = asRecord(item);
+        const skills = asRecord(record?.Card)?.Skills;
+        if (!record || record.destroyed || record.visible === false || record.mouseEnabled === false) continue;
+        if (!Array.isArray(skills) || !skills.some((skill) => skill && !skill.IsJueXingSkill
+          && !skill.IsXianDingSkill && !skill.IsYINNISkill && skill.IsZhuGong === 0)) continue;
+        const quality = generalQualityOf(record);
+        if (!general || quality > bestQuality) {
+          general = record;
+          bestQuality = quality;
+        }
+      }
       if (general && typeof win.onCardClick === 'function') {
         (win.onCardClick as (event: unknown) => void)({ type: 'click', target: general, currentTarget: general });
       }
@@ -513,16 +648,16 @@ export function handleWuGuWindow(
     );
     let card = effectChoices[0] ?? official.choices[0];
     if (!card) {
-      // 官方推荐还没到：请求一次并等到 2.5s；超时选第一张。
+      // 官方推荐还没到：等待期间按间隔重试请求并等到 2.5s；超时后按牌值从高到低挑一张。
       if (now - state.firstSeenAt < AUTO_BOT_WINDOW_OFFICIAL_WAIT_MS
         && canRequestOfficialAi(locator, globalObject)) {
-        if (!state.helpRequestedAt) {
+        if (!state.helpRequestedAt || now - state.helpRequestedAt >= AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS) {
           state.helpRequestedAt = now;
           requestOfficialHelp(scene);
         }
         return true;
       }
-      card = cards[0];
+      card = pickCardByValue(cards, true) ?? cards[0];
     }
     if (!card || typeof win.OnSelectNormalCardUi !== 'function') return true;
     const removedCount = Number(win.removedCount ?? win.RemovedCount ?? win.removeCount ?? 0);
@@ -652,11 +787,11 @@ export function handleSelectCardWindow(
   }
   const candidates = selectCardCandidates(win);
   if (!candidates.length) {
-    // 没有可点牌时请求一次官方推荐；窗口自己的 aiEffectCards 可能随后更新。
+    // 没有可点牌时等待期间重试官方推荐；窗口自己的 aiEffectCards 可能随后更新。
     const now = Date.now();
     const state = stateOf(win, now);
     if (now - state.firstSeenAt < AUTO_BOT_WINDOW_OFFICIAL_WAIT_MS && canRequestOfficialAi(locator, globalObject)) {
-      if (!state.helpRequestedAt) {
+      if (!state.helpRequestedAt || now - state.helpRequestedAt >= AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS) {
         state.helpRequestedAt = now;
         requestOfficialHelp(scene);
       }
@@ -675,15 +810,21 @@ export function handleSelectCardWindow(
   let card = effectChoices[0] ?? official.choices[0];
   if (!card) {
     if (now - state.firstSeenAt < AUTO_BOT_WINDOW_OFFICIAL_WAIT_MS && canRequestOfficialAi(locator, globalObject)) {
-      if (!state.helpRequestedAt) {
+      if (!state.helpRequestedAt || now - state.helpRequestedAt >= AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS) {
         state.helpRequestedAt = now;
         requestOfficialHelp(scene);
       }
       return true;
     }
-    // 旋风只为明确的敌方选牌；其它技能超时后选第一张可点牌。
+    // 旋风只为明确的敌方选牌；其它技能超时后按目标关系挑牌值最高或最低的一张。
     if (isWhirlwind && relation !== 'enemy') return true;
-    card = candidates[0];
+    const targetIsOwn = !!targetSeat && !!selfSeat && (
+      targetSeat === selfSeat
+      || (Number.isFinite(Number(targetSeat.Index ?? targetSeat.index))
+        && Number(targetSeat.Index ?? targetSeat.index) === Number(selfSeat.Index ?? selfSeat.index))
+    );
+    const preferHighValue = relation === 'enemy' || (relation === 'unknown' && !!targetSeat && !targetIsOwn);
+    card = pickCardByValue(candidates, preferHighValue) ?? candidates[0];
   }
   if (!card) return true;
   return submitSelectCard(win, card, needed, selected.length);
@@ -761,8 +902,8 @@ export function handleMultipleChoiceWindow(
 }
 
 /**
- * 观星窗口：牌堆顺序已经由游戏排好，本人直接点原生确定即可。
- * 只在所有顶牌都有有效牌面时提交，和参考一致，避免在牌面还没铺开时瞎点。
+ * 观星窗口：所有顶牌都有有效牌面时直接提交原生确定，不修改游戏已经排好的牌序。
+ * 不同客户端版本的观星拖牌协议和格子结构不一致，脚本只负责在牌面就绪后确认，避免改牌序后服务端不提交。
  */
 export function handleGuanXingWindow(locator: LayaObjectLocator): boolean {
   const win = locator.window('GuanXingWindow') ?? locator.findWindows('GuanXingWindow')[0];

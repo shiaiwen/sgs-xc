@@ -58,6 +58,7 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
       const raw = platform.getSetting(accountConfigStorageKey(accountId));
       const document = parseStoredDocument(raw);
       const source: Record<string, unknown> = { ...(document?.values || {}) };
+      delete source['autoBot.enabled'];
       let shouldPersist = Boolean(document) && document?.version !== CONFIG_DOCUMENT_VERSION;
       // 三国秀从登场动画拆出：仅在新键缺失时继承旧值，以后两项独立保存。
       if (source['block.avatarShow'] === undefined && typeof source['block.entranceEffect'] === 'boolean') {
@@ -120,7 +121,7 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
       if (accountId === NO_CONFIG_ACCOUNT) return;
       const document: StoredConfigDocument = {
         version: CONFIG_DOCUMENT_VERSION,
-        values: config
+        values: { ...config, 'autoBot.enabled': false }
       };
       platform.setSetting(accountConfigStorageKey(accountId), JSON.stringify(document));
     },

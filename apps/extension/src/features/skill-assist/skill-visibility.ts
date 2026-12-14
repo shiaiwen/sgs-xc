@@ -169,7 +169,7 @@ function isOwnSeat(
 }
 
 /** 座位主将 / 副将名。先读武将对象上的名字，再按武将编号查字典和场景武将表。 */
-function seatHasGeneralName(
+export function seatHasGeneralName(
   scene: GameSceneSeatSource | null,
   seatUI: UnknownRecord | null,
   seat: UnknownRecord | null,

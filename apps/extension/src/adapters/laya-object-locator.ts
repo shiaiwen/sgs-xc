@@ -32,7 +32,7 @@ export interface LayaRuntimeWindow extends GameRuntimeWindow {
  * 从监听者的 caller 取回单例。格式：[事件名, 分发器, 单例上必有的键]。
  */
 const MANAGER_LOOKUPS: Record<string, readonly [string, string?, string?]> = {
-  AchievementManager: ['ClientDbsGetuserachinfoRep'],
+  AchievementManager: ['ClientDbsGetuserachinfoRep', 'ServerProxy', 'sendGetAchInfo'],
   ActivityGameDataManager: ['RksSWJGDataNtf'],
   ActivityManager: ['ClientJDInfoNtf'],
   BlessManager: ['ClientQifuRankRep'],
@@ -49,6 +49,7 @@ const MANAGER_LOOKUPS: Record<string, readonly [string, string?, string?]> = {
   NewSecKillManager: ['decodeClientNewSeckillInfoRep'],
   OfficerManager: ['ClientOfficerInfoRep'],
   RogueLikePveManager: ['decodeRogueLikeDataSync'],
+  ShieldGeneralManager: ['decodeClientShieldGeneralOperateResp', 'ServerProxy', 'GetAllHasClosedByVOCnt'],
   TaskManager: ['SmsgTaskFailed'],
   TaskRedDotManager: ['EXCHANGE_RED_VIEW_FIRST_UPDATE', 'ActivityManager'],
   UserInfoManger: ['ClientTTRankInfoRep'],
@@ -200,6 +201,12 @@ export function createLayaObjectLocator(
         const caller = callerFromListener(listener);
         if (caller && (!requiredKey || requiredKey in caller)) return caller;
       }
+    }
+    if (name === 'ShieldGeneralManager') {
+      return findManagerByListenerScan((caller) => typeof caller.GetAllHasClosedByVOCnt === 'function');
+    }
+    if (name === 'AchievementManager') {
+      return findManagerByListenerScan((caller) => typeof caller.sendGetAchInfo === 'function');
     }
     if (name === 'NewFuLiManager') {
       return findManagerByListenerScan((caller) => typeof caller.SendSetOutRewardAllReq === 'function'

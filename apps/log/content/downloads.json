@@ -100,5 +100,29 @@
     "file": "wd-xc-1.0.87.zip",
     "size": 641538,
     "sha256": "fa9252e63022901b5be9e89708065953365fe4059aa340f924c56aac7f37c670"
+  },
+  {
+    "version": "1.0.88",
+    "file": "wd-xc-1.0.88.zip",
+    "size": 643873,
+    "sha256": "6779d86042096b409cc14f5bc65067f1bfcae2e12dba9a47910a394c13912069"
+  },
+  {
+    "version": "1.0.89",
+    "file": "wd-xc-1.0.89.zip",
+    "size": 642422,
+    "sha256": "97705180a2ffbff08d211b62b45e3d2d9b8a2914b54467babd54da1d05061c1c"
+  },
+  {
+    "version": "1.0.91",
+    "file": "wd-xc-1.0.91.zip",
+    "size": 642422,
+    "sha256": "7b7c4574b0ce672921f29cd12cef746483e3d1d19c96db45c9622eeb00f76eb2"
+  },
+  {
+    "version": "1.0.92",
+    "file": "wd-xc-1.0.92.zip",
+    "size": 642422,
+    "sha256": "dc9168be36af8b6ba1540f0a40dc9e9b401a4e75a225ec7080cd60b4b1902afd"
   }
 ]

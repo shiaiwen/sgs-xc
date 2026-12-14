@@ -827,13 +827,8 @@ export function shouldForcePanelMountOnFirstPage(
   if (locator.gameScene()) return false;
   const sceneManager = asRecord(locateSceneManager(globalObject));
   if (sceneManager?.IsGameScene) return false;
-  const scene = resolveHallScene(locator, globalObject) ?? asRecord(sceneManager?.CurrentScene);
-  if (scene) {
-    if (isBlockedLobbyProbeScene(scene)) return false;
-    if (isHallRoomListStillLoading(scene)) return false;
-    if (isHallUiNodeReady(scene)) return true;
-  }
-  return Boolean(globalObject.Laya?.stage && globalObject.SystemContext !== undefined);
+  const scene = asRecord(sceneManager?.CurrentScene) ?? asRecord(locator.scene()) ?? resolveHallScene(locator, globalObject);
+  return Boolean(scene && !isBlockedLobbyProbeScene(scene) && !isHallRoomListStillLoading(scene) && isHallUiNodeReady(scene));
 }
 
 /** 新版首页：已离开登录页、不在局内、当前场景可见且有事件分发器。 */

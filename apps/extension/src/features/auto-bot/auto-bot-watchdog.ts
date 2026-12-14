@@ -75,8 +75,7 @@ export function createAutoBotWatchdog(locator: LayaObjectLocator) {
     status = 'idle';
   }
 
-  function currentSeat(): { self: RecordValue | null; seat: RecordValue | null } {
-    const scene = locator.gameScene();
+  function currentSeat(scene = locator.gameScene()): { self: RecordValue | null; seat: RecordValue | null } {
     const self = record(scene?.SelfSeatUi) ?? record(scene?.selfSeatUi);
     const seat = record(self?.seat) ?? record(locator.gameContext()?.SelfSeat);
     return { self, seat };
@@ -95,9 +94,10 @@ export function createAutoBotWatchdog(locator: LayaObjectLocator) {
      * 交还“离开/非可靠托管”。热更新或刷新后新实例不认识上一轮实例点的托管，
      * 状态3会一直按降级托管处理而不出牌；本人操作窗出现时由总控调用一次。
      */
-    releaseUnreliableTrustee(): boolean {
+    releaseUnreliableTrustee(includeConfirmed = false): boolean {
       const { self, seat } = currentSeat();
-      if (!self || !needsTrusteeRelease(seat) || typeof self.onTrusteeshipClick !== 'function') return false;
+      if (!self || typeof self.onTrusteeshipClick !== 'function') return false;
+      if (!needsTrusteeRelease(seat) && !(includeConfirmed && isConfirmedServerTrustee(seat))) return false;
       try {
         self.onTrusteeshipClick();
         ownedTrustee = false;
@@ -122,6 +122,24 @@ export function createAutoBotWatchdog(locator: LayaObjectLocator) {
       }
     },
     status: () => status,
+    ensureTrustee(now: number, scene: RecordValue): void {
+      const { self, seat } = currentSeat(scene);
+      if (!self || !seat || seat.isDead === true || seat.IsDead === true) return;
+      if (isConfirmedServerTrustee(seat) || isAutoBotAiControl(seat) || isAutoBotDegradedTrustee(seat)) {
+        status = isConfirmedServerTrustee(seat) ? 'confirmed' : 'degraded';
+        return;
+      }
+      if (lastRequestAt !== null && now - lastRequestAt < AUTO_BOT_TRUSTEE_COOLDOWN_MS) return;
+      status = 'waiting';
+      if (typeof self.onTrusteeshipClick !== 'function') return;
+      lastRequestAt = now;
+      try {
+        self.onTrusteeshipClick();
+        status = isConfirmedServerTrustee(seat) ? 'confirmed' : 'requested';
+      } catch {
+        status = 'waiting';
+      }
+    },
     tick(now: number): AutoBotWatchdogStatus {
       const scene = locator.gameScene();
       const { self, seat } = currentSeat();

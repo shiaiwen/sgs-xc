@@ -73,12 +73,19 @@ export function mountXiaochaoApp(
     updateNoticeController,
     secKillController
   });
-  app.mount(rootElement);
+  try {
+    app.mount(rootElement);
+  } catch (error) {
+    rootElement.remove();
+    removePanelShellStyles();
+    throw error;
+  }
   const panelElement = rootElement.querySelector<HTMLElement>('#createIframe');
   const contentElement = rootElement.querySelector<HTMLElement>('#iframe-source');
   if (!panelElement || !contentElement) {
     app.unmount();
     rootElement.remove();
+    removePanelShellStyles();
     throw new Error('Vue 面板外壳创建失败');
   }
   let unmounted = false;

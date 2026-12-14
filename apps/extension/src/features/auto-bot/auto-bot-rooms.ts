@@ -19,6 +19,7 @@ import {
 } from '../auto-hg/auto-hg-actions.ts';
 import {
   AUTO_BOT_CREATE_RETRY_MS,
+  AUTO_BOT_HALL_MS,
   AUTO_BOT_CREATE_WINDOW_WAIT_MS,
   AUTO_BOT_HUANGGAI_LORD_SEAT_NUMBER,
   AUTO_BOT_HUANGGAI_POINT_ITEM_ID,
@@ -43,10 +44,14 @@ import {
 type UnknownRecord = Record<string, unknown>;
 
 export interface AutoBotRoomSession {
+  originalRoom?: { id: number; mode: number; password: string };
+  recovery?: { settledAt: number; hallAt?: number; restored?: boolean; joinAt?: number; attempts: number };
+  recoveryMessage?: string;
   tableMessage?: string;
   managedRoom: boolean;
   kind: AutoBotKind;
   lastHallMark: string;
+  pendingHall?: { list: unknown; mark: string; since: number };
   lastCreateAt: number;
   createAttemptAt: number;
   /** 最近一次点开身份建房窗口的时间；窗口出现前用短间隔补查。 */
@@ -601,17 +606,72 @@ function leaveStaleRoom(room: UnknownRecord): boolean {
   }
 }
 
+export function rememberTaskRoom(locator: LayaObjectLocator, session: AutoBotRoomSession): void {
+  const room = roomControllerOf(locator);
+  const id = staleRoomTableId(room);
+  const context = locator.gameContext();
+  const mode = Number(typeof context?.GetModeType === 'function' && context.GetModeType());
+  if (!(id > 0 && mode > 0)) return;
+  const password = asRecord(room?.TableSetting)?.Password;
+  session.originalRoom = { id, mode, password: String(password ?? (session.originalRoom?.id === id ? session.originalRoom.password : '')) };
+}
+
+function recoverTaskRoom(locator: LayaObjectLocator, session: AutoBotRoomSession, now: number): AutoBotRoomSession {
+  const target = session.originalRoom;
+  const recovery = session.recovery;
+  if (!target || !recovery) return session;
+  const stop = (recoveryMessage = '') => ({ ...session, recovery: undefined, originalRoom: undefined, recoveryMessage });
+  if (now - recovery.settledAt > 30000) return stop('回房超时，请手动确认原房间');
+  const room = roomControllerOf(locator);
+  const context = locator.gameContext();
+  if (!room || typeof context?.GetModeType !== 'function') return session;
+  const mode = Number(context.GetModeType());
+  if (!mode) return session;
+  const current = staleRoomTableId(room);
+  if (mode !== target.mode || (current && current !== target.id)) return stop('房间或模式已变化，已停止回房');
+  if (room.SearchRoomStatus || locator.managerFromList(manager => manager.isMatching === true
+    || manager.IsMatching === true || manager.searchRoomStatus === true)) return stop('匹配中，已暂停自动回房');
+  if (!recovery.hallAt) return { ...session, recovery: { ...recovery, hallAt: now }, recoveryMessage: '等待原房间同步' };
+  if (now - recovery.hallAt < 2000 || asRecord(room.joinOrViewTable)?.Value) return session;
+  if (current) {
+    if (recovery.restored || recovery.joinAt) return session;
+    const dispatcher = asRecord(room.Ged);
+    const userId = readSelfUserId(locator);
+    if (!userId || typeof room.IsInSeat !== 'function' || typeof dispatcher?.SwitchScene !== 'function') return session;
+    try {
+      if (!room.IsInSeat(userId)) return session;
+      dispatcher.SwitchScene('TableScene');
+      return { ...session, recovery: { ...recovery, restored: true }, recoveryMessage: '正在恢复原牌桌' };
+    } catch {
+      return stop('无法恢复牌桌，请手动确认原房间');
+    }
+  }
+  if (Number(room.TableId ?? room.TableID ?? room.tableId) !== 0) return session;
+  if (recovery.joinAt && now - recovery.joinAt < 5000) return session;
+  if (recovery.attempts >= 2 || typeof room.SendJoinTable !== 'function') return stop('自动回房失败，请手动确认原房间');
+  try {
+    room.SendJoinTable(target.id, target.mode, 255, 0, target.password);
+    return { ...session, recovery: { ...recovery, joinAt: now, attempts: recovery.attempts + 1 }, recoveryMessage: '正在返回原房间' };
+  } catch {
+    return stop('自动回房失败，请手动确认原房间');
+  }
+}
+
 /** 大厅轮询：按模式建房或进入合适房间。 */
 export function runAutoBotHall(
   locator: LayaObjectLocator,
   globalObject: LayaRuntimeWindow,
   session: AutoBotRoomSession,
   now: number,
-  options: { huangGai?: boolean; wins?: boolean } = {}
+  options: { huangGai?: boolean; wins?: boolean; taskRoom?: boolean } = {}
 ): AutoBotRoomSession {
   const scene = locateCurrentScene(globalObject);
   if (!scene) return session;
-  if (options.huangGai || (options.wins && locateTableScene(globalObject))) return session;
+  if (options.huangGai || (options.taskRoom && (session.recovery || session.recoveryMessage))) {
+    if (scene.SceneName !== 'HallScene' || locateTableScene(globalObject)) return session;
+    return recoverTaskRoom(locator, session, now);
+  }
+  if (options.wins && locateTableScene(globalObject)) return session;
   const name = String(scene.SceneName || '');
   if (options.wins && name === ROGUE_1V1_SCENE) return session;
   if (name === ROGUE_1V1_SCENE) {
@@ -628,6 +688,7 @@ export function runAutoBotHall(
   const room = roomControllerOf(locator);
   const staleTableId = staleRoomTableId(room);
   if (staleTableId > 0) {
+    if (options.taskRoom) return session;
     if (room && staleRoomNeedsLeave(staleTableId, now, session.lastLeaveAt) && leaveStaleRoom(room)) {
       return { ...session, lastLeaveAt: now, createAttemptAt: now };
     }
@@ -661,6 +722,17 @@ export function runAutoBotHall(
   }
   const createWindow = locator.window('CreateTableWindow') ?? locator.findWindows('CreateTableWindow')[0];
   if (!createWindow) {
+    const pending = session.pendingHall;
+    if (!pending || pending.list !== scene.roomListView || pending.mark !== mark) {
+      return { ...session, pendingHall: { list: scene.roomListView, mark, since: now } };
+    }
+    if (now - pending.since < AUTO_BOT_HALL_MS) return session;
+    try {
+      const context = locator.gameContext();
+      if (typeof context?.GetModeType === 'function' && !context.GetModeType()) return session;
+    } catch {
+      return session;
+    }
     // 刚点开窗口：短间隔补查等它出现，不能被下面的失败冷却挡住。
     if (session.createWindowAt > 0 && now - session.createWindowAt < AUTO_BOT_CREATE_WINDOW_WAIT_MS) return session;
     // 失败也节流：窗口没开、模式不可选或按钮点不动时不要每 2 秒重复点击。
@@ -669,7 +741,7 @@ export function runAutoBotHall(
   const next = { ...session, createAttemptAt: now };
   const result = runCreateIdentityRoom(locator, scene, globalObject, true, !options.wins);
   if (result === 'submitted') {
-    return { ...next, kind: 1, managedRoom: true, lastHallMark: mark, lastCreateAt: now, createWindowAt: 0 };
+    return { ...next, kind: 1, managedRoom: true, lastHallMark: mark, lastCreateAt: now, createWindowAt: 0, pendingHall: undefined };
   }
   if (result === 'opened') return { ...next, createWindowAt: now };
   return { ...next, createWindowAt: 0 };
@@ -684,6 +756,7 @@ export function runAutoBotTable(
     baiSheng: boolean;
     huangGai?: boolean;
     wins?: boolean;
+    taskRoom?: boolean;
     prepareWin?: () => boolean;
     onBaiSheng?: (scene: UnknownRecord, currentId: number) => number;
     schedule?: (callback: () => void, delay: number) => void;
@@ -722,6 +795,13 @@ export function runAutoBotTable(
   const isHost = !!(info?.isMaster || info?.IsMaster);
   if ((huangGai || wins) && !userId) return wait('等待本人账号同步');
   if (huangGai && isHost) return wait('请将房主移交给大号');
+  if ((huangGai || options.taskRoom) && info) {
+    if (next.recovery || next.recoveryMessage) {
+      next.recovery = undefined;
+      next.recoveryMessage = '';
+    }
+    if (!next.originalRoom) rememberTaskRoom(locator, next);
+  }
   if (wins && !isHost) return wait(info ? '请将房主移交给大号' : '等待大号入座反贼位');
   const drill = /身份演武|国战演武|欢乐/.test(modeLabel);
   const rowsNow = tableSeats(scene);

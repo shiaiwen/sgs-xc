@@ -8,8 +8,8 @@ import type { LayaObjectLocator, LayaRuntimeWindow } from '../../adapters/laya-o
 import { locateGameScene } from '../seat-display/game-scene-locator.ts';
 import {
   AUTO_BOT_HUANGGAI_BURN_INTERVAL_MS,
+  AUTO_BOT_DISCARD_BUTTON_NAME,
   AUTO_BOT_HUANGGAI_PASS_BUTTON_ORDER,
-  AUTO_BOT_HUANGGAI_SLOW_WAIT_SECONDS,
   AUTO_BOT_KUROU_SKILL_ID,
   AUTO_BOT_LOCAL_BEFORE_TRUSTEE_MS,
   AUTO_BOT_LOCAL_FALLBACK_INTERVAL_MS,
@@ -17,6 +17,7 @@ import {
   AUTO_BOT_MODE_FLAG_NORMAL,
   AUTO_BOT_OFFICIAL_ACTION_WAIT_MS,
   AUTO_BOT_OFFICIAL_FIRST_WAIT_MS,
+  AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS,
   AUTO_BOT_OFFICIAL_STEP_SETTLE_MS,
   AUTO_BOT_WUXIE_TRIGGER_MAX_AGE_MS
 } from '../../const/auto-bot.ts';
@@ -43,6 +44,7 @@ import {
   isActivated,
   isRecordVisible,
   isSelected,
+  isTargetlessTrick,
   readButtonBar,
   readButtons,
   readCardContainer,
@@ -57,6 +59,8 @@ import {
 } from './auto-bot-ui.ts';
 import {
   buildDecisionKey,
+  declineEnemyRescue,
+  declineRebelLordAid,
   executeColorSelector,
   executeDiscardPlan,
   executeLocalFallback,
@@ -96,9 +100,9 @@ export interface AutoBotPlayContext {
   /** 参考 autoBotSwitch：普通模式为 1，速苦模式为 9。 */
   modeFlag: number;
   wuxieStartedAt?: number;
-  /** 盖主速苦是否慢刷；慢刷要等对局满 55 秒再快速苦肉。 */
-  huangGaiSlow: boolean;
-  /** 慢刷 55 秒前最近一次烧条出牌的时间；读不到倒计时条时用它限频。 */
+  /** 快速苦肉的对局时间阈值，快刷为 0 秒。 */
+  huangGaiWaitSeconds: number;
+  /** 慢刷等待期间最近一次烧条出牌的时间；读不到倒计时条时用它限频。 */
   huangGaiBurnAt: number;
   /** 正在慢刷烧条等待；故意不出牌，不能让看门狗按卡住请求托管。 */
   huangGaiBurn: boolean;
@@ -125,7 +129,7 @@ export function createAutoBotPlayContext(): AutoBotPlayContext {
     proactiveSkillTurn: -1,
     lastSpellTrigger: null,
     modeFlag: AUTO_BOT_MODE_FLAG_NORMAL,
-    huangGaiSlow: false,
+    huangGaiWaitSeconds: 0,
     huangGaiBurnAt: 0,
     huangGaiBurn: false,
     seatOrder: [],
@@ -219,7 +223,7 @@ function readBattleUi(locator: LayaObjectLocator, globalObject: LayaRuntimeWindo
   if (!scene || !self) return null;
   const selector = readSpellSelector(self);
   const seats = readSeatUis(scene);
-  const seat = asRecord(self.seat) ?? asRecord(locator.gameContext()?.SelfSeat);
+  const seat = asRecord(self.seat) ?? asRecord(self.Seat) ?? asRecord(locator.gameContext()?.SelfSeat);
   return {
     self,
     scene,
@@ -312,13 +316,18 @@ export function requestOfficialHelp(scene: unknown): void {
   }
 }
 
-/** 参考 gamescene.GameTime：慢刷要等对局满 55 秒再快速苦肉。 */
 function readGameTime(scene: UnknownRecord): number {
   const value = Number(scene.GameTime ?? scene.gameTime ?? 0);
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-/** 回合倒计时是否已进入最后 1/3（或保留时间）；慢刷用它决定何时烧条出牌/苦肉。 */
+function slowTurnSeconds(self: UnknownRecord): number {
+  const timer = asRecord(self.countdownTimer) ?? asRecord(self.CountdownTimer) ?? asRecord(self.countDownTimer);
+  if (timer?.onReserveTime === true || timer?.OnReserveTime === true) return 1;
+  const seconds = Number(timer?.RemainValue ?? timer?.remainValue ?? self.RemainValue ?? self.remainValue);
+  return seconds > 0 ? seconds : Infinity;
+}
+
 function isTurnTimerLow(self: UnknownRecord): boolean {
   const timer = asRecord(self.countdownTimer) ?? asRecord(self.CountdownTimer) ?? asRecord(self.countDownTimer);
   // 读不到倒计时条时不干等，按出牌间隔兜底推进。
@@ -345,7 +354,7 @@ function clickHuangGaiPassButtons(ui: BattleUi): boolean {
 }
 
 /**
- * 盖主速苦的局内处理：只在本人操作窗内发动苦肉，慢刷满 55 秒后快速发动。
+ * 盖主速苦的局内处理：只在本人操作窗内发动苦肉，慢刷在目标结束时间前 5 秒转为快速苦肉。
  * 不进入普通出牌状态机，避免小号正常出牌赢下对局。
  */
 function runHuangGaiDeal(
@@ -369,7 +378,7 @@ function runHuangGaiDeal(
     else clickSkillItem(kurou);
     return { ...previous, decision: null, mode: 'huangGai' };
   }
-  if (previous.huangGaiSlow) {
+  if (previous.huangGaiWaitSeconds > 0) {
     const cancel = findReferenceButton(ui.buttons, 'btnCancel');
     if (isRecordVisible(cancel)) clickReferenceButton(cancel);
   } else {
@@ -431,15 +440,20 @@ export function runAutoBotDeal(
   ui.seatOrder = previous.seatOrder;
   const now = Date.now();
   const huangGai = previous.modeFlag === AUTO_BOT_MODE_FLAG_HUANG_GAI;
-  // 慢刷 55 秒前不直接走速苦；先烧条出牌，把对局拖到 55 秒。
-  const huangGaiSlowBurn = huangGai && previous.huangGaiSlow
-    && readGameTime(ui.scene) < AUTO_BOT_HUANGGAI_SLOW_WAIT_SECONDS;
-  if (huangGai && !huangGaiSlowBurn) {
+  const huangGaiSlowBurn = huangGai && previous.huangGaiWaitSeconds > 0
+    && readGameTime(ui.scene) < previous.huangGaiWaitSeconds;
+  const wuxie = isWuxiePrompt(ui.scene);
+  if (!wuxie && declineEnemyRescue(ui, locator.gameContext())) {
+    return finishSpecial(previous, 'local');
+  }
+  if (!wuxie && declineRebelLordAid(ui, ui.seat, locator.gameContext()?.LastActivateSpell)) {
+    return finishSpecial(previous, 'local');
+  }
+  if (!wuxie && previous.wuxieStartedAt !== undefined) previous = { ...previous, wuxieStartedAt: undefined };
+  if (!wuxie && huangGai && !huangGaiSlowBurn) {
     return runHuangGaiDeal(ui, locator, { ...previous, huangGaiBurn: false }, now);
   }
   const selfId = readSelfSeatId(locator, globalObject);
-  const wuxie = isWuxiePrompt(ui.scene);
-  if (!wuxie && previous.wuxieStartedAt !== undefined) previous = { ...previous, wuxieStartedAt: undefined };
   if (wuxie) {
     const trigger = validWuxieTrigger(previous.lastSpellTrigger, previous.turnCount, now);
     const startedAt = previous.wuxieStartedAt ?? now;
@@ -447,7 +461,7 @@ export function runAutoBotDeal(
     const needed = isWuxieNeeded(trigger, selfId);
     const timeout = ui.help.actionable || previous.decision?.lastOfficialActionAt
       ? AUTO_BOT_OFFICIAL_ACTION_WAIT_MS : AUTO_BOT_OFFICIAL_FIRST_WAIT_MS;
-    if (!trigger || (!needed && !ui.help.actionable) || now - startedAt >= timeout) {
+    if (huangGai || !trigger || (!needed && !ui.help.actionable) || now - startedAt >= timeout) {
       try {
         if (cancelWuxiePrompt(ui.scene)) {
           return finishSpecial({ ...previous, lastSpellTrigger: null, wuxieStartedAt: undefined }, 'local');
@@ -482,37 +496,50 @@ export function runAutoBotDeal(
   }
 
   if (huangGaiSlowBurn) {
-    // 慢刷 55 秒前：本人回合先烧条，只出牌或用苦肉补牌，绝不点结束出牌。
     previous = { ...previous, huangGaiBurn: true };
     const ownRound = ui.seat?.InOwnRound === true || ui.seat?.inOwnRound === true;
     if (!ownRound) {
       // 别家回合的响应不烧条，正常出闪/桃；只屏蔽苦肉，避免提前掉血。
       ui = { ...ui, skills: ui.skills.filter((item) => skillIdOf(item) !== AUTO_BOT_KUROU_SKILL_ID) };
     } else {
-      if (!isTurnTimerLow(ui.self)
-        || now - previous.huangGaiBurnAt < AUTO_BOT_HUANGGAI_BURN_INTERVAL_MS) {
+      const seconds = slowTurnSeconds(ui.self);
+      const urgent = seconds <= 5;
+      if (!urgent && (!isTurnTimerLow(ui.self)
+        || now - previous.huangGaiBurnAt < AUTO_BOT_HUANGGAI_BURN_INTERVAL_MS)) {
         return { ...previous, decision: null, mode: 'huangGai' };
       }
       previous = { ...previous, huangGaiBurnAt: now };
       const kurou = ui.skills.find((item) => skillIdOf(item) === AUTO_BOT_KUROU_SKILL_ID
         && isRecordVisible(item) && isActivated(item) === true);
       const hp = Number(ui.seat?.currentHp ?? ui.seat?.CurrentHp ?? NaN);
-      if (kurou && isSelected(kurou)) {
-        // 苦肉已选中：体力大于 1 才确认，保证 55 秒前不会把自己苦死。
-        if (hp > 1) confirmKurou(ui);
-      } else if (readSelectedCardIds(ui.self).length
-        || readPlayCardUis(ui.container).some((item) => isActivated(item) === true)) {
-        // 有能出的牌就烧条出一张；禁止点结束/放弃按钮，避免黄盖提前结束回合。
-        executeLocalFallback(ui, previous.modeFlag, { allowPassButtons: false });
-      } else if (kurou && hp > 1) {
-        // 手里没牌可出时用苦肉补两张，55 秒前保留至少 1 点体力。
-        clickSkillItem(kurou);
+      let acted = false;
+      if (seconds > 2) {
+        if (kurou && isSelected(kurou)) {
+          const confirm = findReferenceButton(ui.buttons, 'btnOK');
+          if (hp > 1 && isRecordVisible(confirm)) acted = clickReferenceButton(confirm);
+        } else {
+          const selected = readSelectedCardIds(ui.self).length > 0;
+          if (selected || readPlayCardUis(ui.container).some((item) => isActivated(item) === true
+            && !isTargetlessTrick(item, ui.seats))) {
+            acted = executeLocalFallback(ui, previous.modeFlag, {
+              allowPassButtons: false,
+              skipTargetlessTricks: true
+            });
+          }
+          if (!acted && !selected && kurou && hp > 1) acted = clickSkillItem(kurou);
+        }
+      }
+      if (!acted && urgent) {
+        for (const name of [AUTO_BOT_DISCARD_BUTTON_NAME, 'btnCancel']) {
+          const button = findReferenceButton(ui.buttons, name);
+          if (isRecordVisible(button) && clickReferenceButton(button)) break;
+        }
       }
       return { ...previous, decision: null, mode: 'huangGai' };
     }
   }
 
-  // 决策 key 保留对象身份，和参考一致；本地兜底另用内容键节流，界面对象重建时仍能限频。
+  // 询问键只由内容决定，界面对象重建时仍沿用同一代次；本地兜底共用同一内容键节流。
   const keyInput = {
     context: ui.selectContext,
     turnCount: previous.turnCount,
@@ -520,13 +547,13 @@ export function runAutoBotDeal(
     currentId: readCurrentSeatId(locator),
     selector: ui.selector,
     buttons: ui.buttons,
-    extra: JSON.stringify([readSelectedCardIds(ui.self), ui.help.protocolName])
+    extra: JSON.stringify(readSelectedCardIds(ui.self))
   };
   const key = buildDecisionKey(keyInput);
-  const localFallbackKey = buildDecisionKey(keyInput, false);
+  const localFallbackKey = key;
 
   const availability = readOfficialAvailability(locator, globalObject);
-  // 参考 e2：官方小杀明确不可用时直接走本地兜底，不创建官方决策代次。
+  // 官方小杀明确不可用时直接走本地兜底，不创建官方决策代次。
   if (availability === false) {
     if (wuxie) return finishSpecial(previous, 'local');
     if (shouldRunLocalFallback(previous, localFallbackKey, now)) {
@@ -545,11 +572,37 @@ export function runAutoBotDeal(
     decision = { ...decision, lastProgressAt: now };
   }
 
-  if (decision.fallbackLevel === 0) {
-    if (!ui.help.actionable && !decision.officialRequestAttempted && availability === true) {
+  // 官方推荐晚到或内容变化时，把已经降级到本地的代次切回官方优先。
+  // 这里保留 lastProgressAt，避免每次收到新推荐都把看门狗的卡住计时一起推迟。
+  let resumedOfficial = false;
+  if (decision.fallbackLevel > 0 && ui.help.actionable) {
+    const signature = officialStepSignature(ui);
+    if (signature !== decision.lastOfficialSignature) {
+      decision = {
+        ...decision,
+        fallbackLevel: 0,
+        status: 'waiting-official',
+        localStartedAt: 0,
+        lastOfficialActionAt: 0,
+        officialStepSeenAt: 0,
+        officialRequestAttempted: false,
+        officialRequestedAt: 0,
+        officialFailures: 0
+      };
+      resumedOfficial = true;
+    }
+  }
+
+  // 官方推荐没有到达或本轮丢失时，同一次询问内按固定间隔重新请求，避免只请求一次后一直等不到。
+  if (!wuxie && availability === true && !ui.help.actionable) {
+    if (!decision.officialRequestedAt
+      || now - decision.officialRequestedAt >= AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS) {
       decision = { ...decision, officialRequestAttempted: true, officialRequestedAt: now };
       requestOfficialHelp(ui.scene);
     }
+  }
+
+  if (decision.fallbackLevel === 0) {
     if (ui.help.actionable) {
       const signature = officialStepSignature(ui);
       const stepChanged = signature !== decision.lastOfficialSignature;
@@ -558,7 +611,7 @@ export function runAutoBotDeal(
           ...decision,
           lastOfficialSignature: signature,
           officialStepSeenAt: now,
-          lastProgressAt: now,
+          ...(resumedOfficial ? {} : { lastProgressAt: now }),
           status: 'executing-official'
         };
       }
@@ -571,7 +624,7 @@ export function runAutoBotDeal(
           decision: {
             ...decision,
             lastOfficialActionAt: now,
-            lastProgressAt: now,
+            ...(resumedOfficial ? {} : { lastProgressAt: now }),
             status: 'executing-official'
           },
           mode: 'ai'
@@ -601,12 +654,12 @@ export function runAutoBotDeal(
   }
 
   if (wuxie) return { ...previous, decision, mode: 'ai' };
-  // 参考 R1：本地兜底不判断敌我，按已选牌、牌名和座位顺序执行；同一内容每秒最多点一次。
+  // 本地兜底按阵营、牌名和座位顺序执行；同一内容每秒最多点一次。
   if (shouldRunLocalFallback(previous, localFallbackKey, now)) {
     executeLocalFallback(ui, previous.modeFlag);
   }
   if (now - decision.localStartedAt >= AUTO_BOT_LOCAL_BEFORE_TRUSTEE_MS) {
-    // 参考在这里调用 R7 请求原生托管；本项目由独立看门狗负责请求和确认，这里只标记降级。
+    // 本地持续未推进时只标记降级；原生托管由独立看门狗请求和确认。
     decision = { ...decision, fallbackLevel: 2, lastProgressAt: decision.lastProgressAt ?? now };
   }
   return {

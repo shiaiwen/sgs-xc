@@ -88,8 +88,10 @@ export interface XiaochaoConfig {
   'autoBot.enabled': boolean;
   'autoBot.mode': 'normal' | 'wins' | 'huangGai';
   'autoBot.winMode': 'random' | 'directed' | 'officer';
+  'autoBot.reuseDianJiang': boolean;
   'autoBot.targetMinutes': number | null;
   'autoBot.huangGaiSpeed': 'fast' | 'slow';
+  'autoBot.huangGaiEndMinutes': 1 | 2;
   /** 按账号保存当天胜利对局秒数；跨日自动清零。 */
   'autoBot.dailyProgress': { day: string; winSeconds: number } | null;
   /** 周年庆每日互绑；仅值为 true 时执行。 */
@@ -297,6 +299,7 @@ export const CONFIG_SCHEMA: {
     defaultValue: 'normal',
     parse: (value) => value === 'normal' || value === 'wins' || value === 'huangGai' ? value : undefined
   },
+  'autoBot.reuseDianJiang': booleanDefinition(false),
   'autoBot.winMode': {
     defaultValue: 'random',
     parse: (value) => value === 'random' || value === 'directed' || value === 'officer' ? value : undefined
@@ -311,6 +314,10 @@ export const CONFIG_SCHEMA: {
   'autoBot.huangGaiSpeed': {
     defaultValue: 'fast',
     parse: (value) => value === 'fast' || value === 'slow' ? value : undefined
+  },
+  'autoBot.huangGaiEndMinutes': {
+    defaultValue: 1,
+    parse: (value) => value === 1 || value === 2 ? value : undefined
   },
   'assist.autoHGEnabled': booleanDefinition(false),
   'assist.baiShengEnabled': booleanDefinition(false),

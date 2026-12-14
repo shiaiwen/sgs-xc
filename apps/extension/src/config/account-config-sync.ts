@@ -47,7 +47,7 @@ type SyncSection = typeof SECTIONS[number];
 const BACKGROUND_FIELDS = ['paperResource', 'favorites', 'officialChoice'] as const;
 type BackgroundField = typeof BACKGROUND_FIELDS[number];
 
-const CONFIG_KEYS = Object.keys(CONFIG_SCHEMA) as XiaochaoConfigKey[];
+const CONFIG_KEYS = (Object.keys(CONFIG_SCHEMA) as XiaochaoConfigKey[]).filter(key => key !== 'autoBot.enabled');
 
 interface SyncEntry {
   value: unknown;
@@ -349,6 +349,7 @@ export function startAccountConfigSync(options: AccountConfigSyncOptions): Accou
     let ledgerChanged = false;
     const settings: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(changes.settings)) {
+      if (key === 'autoBot.enabled') continue;
       const parsed = CONFIG_SCHEMA[key as XiaochaoConfigKey]?.parse(entry.value);
       if (parsed === undefined) continue;
       settings[key] = parsed;

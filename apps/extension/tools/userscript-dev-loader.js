@@ -12,9 +12,9 @@ import {
 } from '../src/const/userscript-meta.ts';
 
 /** 加载器代码或权限变化时升级版本；带 updateURL 时油猴会自动更新，无需手动重装。 */
-const LOADER_VERSION = '2.0.3';
+const LOADER_VERSION = '2.0.5';
 
-export function createUserscriptDevLoader() {
+export function createUserscriptDevLoader(snapshot) {
   const lines = [
     '// ==UserScript==',
     `// @name         ${USERSCRIPT_DEV_LOADER_NAME}`,
@@ -32,7 +32,7 @@ export function createUserscriptDevLoader() {
     `// @updateURL    ${USERSCRIPT_DEV_LOADER_UPDATE_URL}`,
     '// @run-at       document-start',
     '// ==/UserScript==',
-    liveLoaderSource(), ''
+    liveLoaderSource(snapshot, LOADER_VERSION), ''
   ];
   return lines.join('\n');
 }

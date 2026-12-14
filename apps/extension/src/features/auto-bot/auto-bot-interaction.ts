@@ -20,25 +20,30 @@ import {
   AUTO_BOT_FAST_MODE_BUTTON_ORDER,
   AUTO_BOT_MODE_FLAG_HUANG_GAI,
   AUTO_BOT_RESCUE_BUTTON_ORDER,
+  AUTO_BOT_SELECT_PURPOSE_DEAL,
+  AUTO_BOT_SELECT_PURPOSE_GIVE,
   AUTO_BOT_SINGLE_SELECT_SKILL_ID,
   AUTO_BOT_VIRTUAL_CARD_FIRST_SKILL_ID,
   AUTO_BOT_VIRTUAL_SHOW_SKILL_ID,
+  AUTO_BOT_WOOD_OX_SKILL_ID,
   SKIP_SELECT_SKILL_ID
 } from '../../const/auto-bot.ts';
 import {
   cardIdOf,
   cardNameOf,
   clickCardUiNative,
-  clickFirstSelectorOption,
   clickReferenceButton,
-  clickReferenceButtonByIndex,
   clickReferenceSelectorOption,
   clickSeatViaEvent,
   clickSkillItem,
   findReferenceButton,
   isActivated,
+  isCancelSelectorOption,
+  isPassOperationButton,
+  isRecordVisible,
   isReferenceButtonEnabled,
   isSelected,
+  isTargetlessTrick,
   readCardUis,
   readPlayCardUis,
   readSelectedCardIds,
@@ -49,8 +54,7 @@ import {
   skillIdOf,
   selectedSeatIds,
   selectedSkillIds,
-  spellIdOf,
-  uiId
+  spellIdOf
 } from './auto-bot-ui.ts';
 
 type NativeRecord = Record<string, unknown>;
@@ -193,6 +197,9 @@ export function executeOfficialTarget(ui: AutoBotInteraction): OfficialStepStatu
   const targetSeatId = seatIdOf(target);
   if (targetSeatId !== undefined && ui.help.seatIds.some((id) => sameId(id, targetSeatId))) return null;
   if (isActivated(target) === false) return 'waiting';
+  if (isBeneficialTargetPrompt(ui)
+    && record(record(target)?.seat ?? record(target)?.Seat)
+    && (ui.relationOf?.(target) ?? 'unknown') === 'enemy') return 'waiting';
   if (!clickCardUiNative(target)) return null;
   markAttempted();
   return 'acted';
@@ -256,8 +263,13 @@ function executeOfficialCards(ui: AutoBotInteraction): OfficialStepStatus {
 function executeOfficialSeats(ui: AutoBotInteraction): OfficialStepStatus {
   const help = ui.help;
   if (!help.seatIds.length) return null;
-  const seats = help.seatIds.map((id) => ui.seats.find((seat) => sameId(seatIdOf(seat), id)));
-  if (seats.some((seat) => !seat)) return 'waiting';
+  const mapped = help.seatIds.map((id) => ui.seats.find((seat) => sameId(seatIdOf(seat), id)));
+  if (mapped.some((seat) => !seat)) return 'waiting';
+  // 木牛流马移动、给牌等增益目标候选里出现我方确认的敌人时忽略这一步，交给本地兜底重新选友方或取消。
+  const seats = isBeneficialTargetPrompt(ui)
+    ? mapped.filter((seat) => (ui.relationOf?.(seat) ?? 'unknown') !== 'enemy')
+    : mapped;
+  if (!seats.length) return 'waiting';
   const next = seats.find((seat) => !isSelected(seat));
   if (next && isActivated(next) !== false) {
     const handler = record(next)?.seatClickHandler;
@@ -267,7 +279,7 @@ function executeOfficialSeats(ui: AutoBotInteraction): OfficialStepStatus {
     } catch {
       return 'waiting';
     }
-    if (help.seatIds.length === 1) (record(next) as NativeRecord).AutoSelectProtect = true;
+    if (seats.length === 1) (record(next) as NativeRecord).AutoSelectProtect = true;
     return 'acted';
   }
   if (help.seatIdsRequireSelection && seats.some((seat) => !isSelected(seat))) return 'waiting';
@@ -328,12 +340,129 @@ export function executeOfficialStep(ui: AutoBotInteraction): OfficialStepStatus 
   return clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK')) ? 'acted' : 'waiting';
 }
 
-/** 参考 R1 的按钮顺序：座位号同时被当作按钮栏下标使用。 */
-function clickButtonInOrder(ui: AutoBotInteraction, order: readonly number[]): boolean {
-  for (const index of order) {
-    if (clickReferenceButtonByIndex(ui.buttons, index)) return true;
+/** 选择弹窗兜底：优先点非取消项，所有可用项都标成取消时再点第一个可用项。 */
+function clickFallbackSelectorOption(selector: AutoBotInteraction['selector']): boolean {
+  if (!selector?.visible || !Array.isArray(selector.btnList) || typeof selector.btnClick !== 'function') return false;
+  const enabled = (selector.btnList as unknown[]).filter(isReferenceButtonEnabled);
+  const choice = enabled.find((option) => !isCancelSelectorOption(option)) ?? enabled[0];
+  if (!choice) return false;
+  try {
+    (selector.btnClick as (item: unknown) => void)(choice);
+    return true;
+  } catch {
+    return false;
   }
-  return false;
+}
+
+/** 按顺序取按钮栏里可见且启用的按钮。 */
+function enabledFallbackButtons(ui: AutoBotInteraction, order: readonly number[]): NativeRecord[] {
+  return order
+    .map((index) => record(ui.buttons[index]))
+    .filter((button): button is NativeRecord => !!button
+      && button.visible !== false
+      && isReferenceButtonEnabled(button));
+}
+
+/**
+ * 操作栏兜底只先点普通操作按钮，不点取消、不出和结束出牌按钮；
+ * 出牌阶段选牌后确定按钮可能还没启用，要留给后面选目标步骤，不能提前取消或结束回合。
+ */
+function clickFallbackActionButtonInOrder(ui: AutoBotInteraction, order: readonly number[]): boolean {
+  const choice = enabledFallbackButtons(ui, order)
+    .find((button) => !isPassOperationButton(button)) ?? null;
+  return choice ? clickReferenceButton(choice) : false;
+}
+
+/**
+ * 没有普通操作可做时才点取消、不出或结束出牌按钮；
+ * 没有任何可用按钮时返回 false，避免无牌可出的响应询问一直等到读条结束。
+ */
+function clickFallbackPassButtonInOrder(ui: AutoBotInteraction, order: readonly number[]): boolean {
+  const enabled = enabledFallbackButtons(ui, order);
+  const choice = enabled.find((button) => isPassOperationButton(button))
+    ?? enabled[0]
+    ?? null;
+  return choice ? clickReferenceButton(choice) : false;
+}
+
+/**
+ * 本地兜底的目标座位顺序：先按敌我关系，敌方优先、友方最后；
+ * 身份明确时反贼优先主忠，主忠优先反贼，其次按体力从低到高，最后保持原座位顺序。
+ */
+function fallbackSeatOrder(ui: AutoBotInteraction, order: readonly number[]): number[] {
+  const relationOf = ui.relationOf ?? (() => 'unknown');
+  const selfFigure = seatFigure(seatRecord(ui.self));
+  const relationRank = (relation: AutoBotRelation): number => {
+    if (relation === 'enemy') return 0;
+    if (relation === 'unknown') return 1;
+    return 2;
+  };
+  const targetRank = (figure: number): number => {
+    if (selfFigure === 3) return figure === 1 ? 0 : figure === 2 ? 1 : figure === 4 ? 2 : 3;
+    if (selfFigure === 1 || selfFigure === 2) return figure === 3 ? 0 : figure === 4 ? 1 : 2;
+    return 0;
+  };
+  const rows = order.map((seatId, index) => {
+    const seat = ui.seats.find((item) => sameId(seatIdOf(item), seatId));
+    if (!seat) return null;
+    const hp = Number(seatRecord(seat)?.currentHp ?? seatRecord(seat)?.CurrentHp ?? NaN);
+    return {
+      seatId,
+      index,
+      relation: relationOf(seat),
+      figure: seatFigure(seat),
+      hp: Number.isFinite(hp) ? hp : Number.POSITIVE_INFINITY
+    };
+  }).filter((row): row is {
+    seatId: number;
+    index: number;
+    relation: AutoBotRelation;
+    figure: number;
+    hp: number;
+  } => !!row);
+  rows.sort((left, right) => (
+    relationRank(left.relation) - relationRank(right.relation)
+    || targetRank(left.figure) - targetRank(right.figure)
+    || left.hp - right.hp
+    || left.index - right.index
+  ));
+  return rows.map((row) => row.seatId);
+}
+
+function selectSeatContextOf(ui: AutoBotInteraction): NativeRecord | null {
+  return record(ui.self.SelectSeatContext) ?? record(ui.self.selectSeatContext);
+}
+
+/** 当前选目标所属的技能：选牌上下文、选座上下文和选项弹窗都可能是它的来源。 */
+function currentSelectSkillOf(ui: AutoBotInteraction): NativeRecord | null {
+  const seatContext = selectSeatContextOf(ui);
+  const selectorSpell = ui.selector?.visible ? record(ui.selector.spell) : null;
+  return selectorSpell
+    ?? record(ui.selectContext?.Skill)
+    ?? record(seatContext?.Skill)
+    ?? record(seatContext?.skill);
+}
+
+function skillFlagOf(skill: NativeRecord | null, key: string): boolean {
+  if (!skill) return false;
+  try { return skill[key] === true; } catch { return false; }
+}
+
+/**
+ * 当前选目标是否是增益类目标：木牛流马移动、标记为有用效果的技能或给牌用途。
+ * 这类目标只从友方和未知关系里选，不能按攻击目标的敌方优先顺序传给敌人。
+ */
+function isBeneficialTargetPrompt(ui: AutoBotInteraction): boolean {
+  const seatContext = selectSeatContextOf(ui);
+  const skill = currentSelectSkillOf(ui);
+  const skillId = Number(skillIdOf(skill) ?? skill?.ID ?? skill?.Id ?? ui.selectContext?.SpecifySkillId ?? 0);
+  if (skillId === AUTO_BOT_WOOD_OX_SKILL_ID) return true;
+  if (skillFlagOf(skill, 'UsefulEffect') || skillFlagOf(skill, 'UsefulChooseEffect')) return true;
+  const name = String(skill?.Name ?? skill?.SkillName ?? '');
+  if (/木牛|辎重/.test(name)) return true;
+  const purpose = String(ui.selectContext?.Purpose ?? ui.selectContext?.purpose
+    ?? seatContext?.Purpose ?? seatContext?.purpose ?? '');
+  return purpose === AUTO_BOT_SELECT_PURPOSE_GIVE;
 }
 
 /** 参考 this.seat(...order)：全部能按座位号匹配时转成下标，否则直接把参数当下标。 */
@@ -347,6 +476,118 @@ function clickSeatInOrder(ui: AutoBotInteraction, order: readonly number[]): boo
     return true;
   }
   return false;
+}
+
+const BAONUE_SKILLS = [112, 950];
+const TAO_SKILL = 3;
+
+export function declineRebelLordAid(ui: AutoBotInteraction, selfSeat: unknown, lastSpell: unknown): boolean {
+  if (seatFigure(selfSeat) !== 3) return false;
+  const selector = ui.selector;
+  const context = ui.selectContext;
+  const skill = selector?.visible ? selector.spell : context?.Skill;
+  const skillId = skillIdOf(skill) ?? (selector?.visible ? 0 : Number(context?.SpecifySkillId));
+  const baonue = BAONUE_SKILLS.includes(skillId);
+  if (selector?.visible && !baonue) return false;
+  const lord = visibleSeats(ui).find(seat => seatFigure(seat) === 1 && !seatDead(seat));
+  if (!lord) return false;
+  if (selector?.visible) {
+    const options = Array.isArray(selector.btnList) ? selector.btnList : [];
+    const decline = options.findIndex(option => {
+      const button = record(option);
+      const data = record(button?.data) ?? record(button?.Data);
+      return isReferenceButtonEnabled(option) && (button?.name === 'btnCancel'
+        || data?.sendData === 0 || data?.sendData === '0' || data?.label === '不发动');
+    });
+    if (decline >= 0) clickReferenceSelectorOption(selector, decline);
+    return true;
+  }
+  if (ui.bar?.visible === false) return false;
+  if (!baonue) {
+    const tao = skillId === TAO_SKILL || Number(context?.SpecifySkillId) === TAO_SKILL;
+    if (/弃置/.test(String(context?.message ?? '')) || (!tao && skillId > 0)) return false;
+    const spell = skillIdOf(lastSpell) === TAO_SKILL ? record(lastSpell) : null;
+    if (!tao && !spell && !readPlayCardUis(ui.container).some(card =>
+      (isActivated(card) || isSelected(card)) && spellIdOf(card) === TAO_SKILL)) return false;
+    const targets = record(skill)?.LastUseTargetFromServer ?? spell?.LastUseTargetFromServer;
+    const target = Array.isArray(targets) ? targets[0] : undefined;
+    if (target != null && !sameId(target, seatIdOf(lord))) return false;
+    if (!(seatHp(lord) <= 0 || Number(seatRecord(lord)?.NeedTaoCount) > 0 || seatRecord(lord)?.isDying === true)) return false;
+    if (target == null && (seatHp(selfSeat) <= 0 || visibleSeats(ui).some(seat =>
+      seat !== lord && !seatDead(seat) && seatHp(seat) <= 0))) return false;
+  }
+  clickReferenceButton(findReferenceButton(ui.buttons, 'btnCancel'));
+  return true;
+}
+
+/** 座位是否正在等待桃救：游戏在求桃目标上设置 IsAskingTao，血量归零时 NeedTaoCount 为正。 */
+function isDyingRescueSeat(ui: unknown): boolean {
+  const seat = seatRecord(ui);
+  if (!seat || seatDead(ui)) return false;
+  if (seat.IsAskingTao === true || seat.isAskingTao === true) return true;
+  const needTao = Number(seat.NeedTaoCount ?? seat.needTaoCount);
+  if (Number.isFinite(needTao) && needTao > 0) return true;
+  return seatHp(ui) <= 0 || seat.isDying === true || seat.IsDying === true;
+}
+
+/** 当前询问是否在让本人对濒死角色使用桃，用于拦住救敌人的操作。 */
+function isTaoRescuePrompt(ui: AutoBotInteraction, activeSpell: NativeRecord | null): boolean {
+  if (skillIdOf(activeSpell) === TAO_SKILL) return true;
+  const context = ui.selectContext;
+  const selector = ui.selector;
+  const skill = selector?.visible ? selector.spell : context?.Skill;
+  const skillId = Number(skillIdOf(skill) ?? context?.SpecifySkillId ?? 0);
+  if (skillId === TAO_SKILL) return true;
+  if (readPlayCardUis(ui.container).some(card =>
+    (isActivated(card) || isSelected(card)) && spellIdOf(card) === TAO_SKILL)) return true;
+  return /濒死|求桃|使用.{0,2}桃|一张桃/.test(String(context?.message ?? ''));
+}
+
+/** 找出当前求桃询问的目标；有 LastUseTargetFromServer 时以它为准，否则看正在被求桃的座位。 */
+function rescueTargetSeat(ui: AutoBotInteraction, activeSpell: NativeRecord | null): unknown | null {
+  const visible = visibleSeats(ui);
+  const targets = activeSpell?.LastUseTargetFromServer ?? activeSpell?.lastUseTargetFromServer;
+  const targetId = Array.isArray(targets) ? Number(targets[0]) : NaN;
+  if (Number.isFinite(targetId)) {
+    const matched = visible.find((seat) => sameId(seatIdOf(seat), targetId));
+    if (matched) return matched;
+  }
+  const asking = visible.filter((seat) => {
+    const record = seatRecord(seat);
+    return record?.IsAskingTao === true || record?.isAskingTao === true;
+  });
+  const candidates = asking.length ? asking : visible.filter(isDyingRescueSeat);
+  return candidates[0] ?? null;
+}
+
+/**
+ * 敌方角色濒死求桃时直接放弃出桃，避免把桃用在敌人身上。
+ * 只拦明确识别为敌方的目标；友方和关系未知的目标继续走官方推荐或本地救援顺序。
+ */
+export function declineEnemyRescue(ui: AutoBotInteraction, gameContext: unknown): boolean {
+  const context = record(gameContext);
+  const activeSpell = record(context?.LastActivateSpell ?? context?.lastActivateSpell);
+  if (!isTaoRescuePrompt(ui, activeSpell)) return false;
+  const target = rescueTargetSeat(ui, activeSpell);
+  if (!target) return false;
+  const relation = ui.relationOf?.(target) ?? 'unknown';
+  if (relation !== 'enemy') return false;
+  const selector = ui.selector;
+  if (selector?.visible && Array.isArray(selector.btnList)) {
+    const options = selector.btnList as unknown[];
+    const decline = options.findIndex((option) => {
+      if (!isReferenceButtonEnabled(option)) return false;
+      if (isCancelSelectorOption(option)) return true;
+      const button = record(option);
+      const data = record(button?.data) ?? record(button?.Data);
+      return data?.sendData === 0 || data?.sendData === '0' || data?.label === '不发动';
+    });
+    if (decline >= 0) clickReferenceSelectorOption(selector, decline);
+    return true;
+  }
+  if (ui.bar?.visible === false) return false;
+  clickFallbackPassButtonInOrder(ui, AUTO_BOT_DEFAULT_BUTTON_ORDER);
+  return true;
 }
 
 /** 桃/粽/生死是救援牌，本地选择目标时只允许给自己或已知友方。 */
@@ -389,63 +630,111 @@ function rescueSeatOrder(ui: AutoBotInteraction, order: readonly number[]): numb
   return [...allies, ...unknowns];
 }
 
+/** 取消已选中的无目标锦囊，避免选牌卡在手里拖到回合结束。 */
+function clearTargetlessTrickSelection(ui: AutoBotInteraction): void {
+  if (!ui.container) return;
+  const selectedIds = readSelectedCardIds(ui.self);
+  for (const card of readPlayCardUis(ui.container)) {
+    const selected = isSelected(card)
+      || (selectedIds.length > 0 && selectedIds.some((id) => sameId(id, cardIdOf(card))));
+    if (selected && isTargetlessTrick(card, ui.seats)) setSelected(card, false);
+  }
+}
+
+/** 本人出牌阶段点一个可用主动技能；选牌、选目标和确认由后续兜底继续处理。 */
+function clickFallbackPlaySkill(ui: AutoBotInteraction): boolean {
+  const purpose = String(record(ui.selectContext)?.Purpose ?? record(ui.selectContext)?.purpose ?? '');
+  if (purpose !== AUTO_BOT_SELECT_PURPOSE_DEAL) return false;
+  const skill = ui.skills.find((item) => isRecordVisible(item)
+    && isActivated(item) === true
+    && !isSelected(item));
+  return skill ? clickSkillItem(skill) : false;
+}
+
 /**
  * 参考 R1：本地兜底按已选牌、牌名、座位顺序和按钮下标执行。
- * 普通目标不判断敌我收益；桃、粽、生死只选自己和已知友方，明确敌人不选。
+ * 选项先避开取消项；普通目标按敌我和身份挑敌方目标，桃、粽、生死只选自己和已知友方。
  * 选择器、跳过选牌、已选牌确认和普通出牌都按参考顺序尝试。
  */
 export function executeLocalFallback(
   ui: AutoBotInteraction,
   modeFlag: number,
-  options: { allowPassButtons?: boolean } = {}
+  options: { allowPassButtons?: boolean; skipTargetlessTricks?: boolean } = {}
 ): boolean {
   const allowPassButtons = options.allowPassButtons !== false;
   if (ui.selector?.visible) {
-    clickFirstSelectorOption(ui.selector);
+    clickFallbackSelectorOption(ui.selector);
     return true;
   }
   const context = ui.selectContext;
   const minimum = Number(context?.SelectCountMin) || 0;
   const maximum = Number(context?.SelectCountMax) || 0;
+  const beneficialTarget = isBeneficialTargetPrompt(ui);
   if (Number(context?.SpecifySkillId) === SKIP_SELECT_SKILL_ID && minimum === 0 && maximum === 0) {
+    if (beneficialTarget) {
+      if (selectedSeatIds(ui.seats).length > 0) {
+        clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'));
+        return true;
+      }
+      const friendlyOrder = rescueSeatOrder(ui, ui.seatOrder ?? []);
+      if (friendlyOrder.length && clickSeatInOrder(ui, friendlyOrder)) return true;
+    }
     const cancel = findReferenceButton(ui.buttons, 'btnCancel');
     if (cancel) clickReferenceButton(cancel);
     return true;
   }
+  if (options.skipTargetlessTricks) clearTargetlessTrickSelection(ui);
   // 参考先记录已选牌，再调用 card()；card() 可能顺手选中第一张激活牌。
   const selectedBefore = readSelectedCardIds(ui.self);
-  const picked = selectFirstActivatedCard(ui.container);
+  const picked = selectFirstActivatedCard(
+    ui.container,
+    options.skipTargetlessTricks
+      ? (card) => !isTargetlessTrick(card, ui.seats)
+      : undefined
+  );
   const pickedSomething = picked !== null;
   if (selectedBefore.length) {
     const selectedName = cardNameById(ui, selectedBefore[0]);
-    let selectedSeatOrder = [...(ui.seatOrder ?? [])];
-    if (isRescueCardExact(selectedName)) {
-      selectedSeatOrder = rescueSeatOrder(ui, selectedSeatOrder);
-      // 桃/生死还需要选目标时先点友方，不能直接点确定交给默认的敌方目标。
-      const seatContext = record(ui.self.SelectSeatContext) ?? record(ui.self.selectSeatContext);
+    let selectedSeatOrder = fallbackSeatOrder(ui, ui.seatOrder ?? []);
+    if (isRescueCardExact(selectedName) || beneficialTarget) {
+      selectedSeatOrder = rescueSeatOrder(ui, ui.seatOrder ?? []);
+      // 桃/生死和木牛流马等增益目标先点友方，不能直接点确定交给默认的敌方目标。
+      const seatContext = selectSeatContextOf(ui);
       if (seatContext && selectedSeatIds(ui.seats).length === 0
         && clickSeatInOrder(ui, selectedSeatOrder)) return true;
     }
     if (clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'))) return true;
     clickSeatInOrder(ui, selectedSeatOrder);
-    clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'));
+    if (clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'))) return true;
+    clickReferenceButton(findReferenceButton(ui.buttons, 'btnCancel'));
     return true;
   }
   const firstName = cardNameById(ui, picked?.[0]);
   // 参考 R1 的座位顺序和按钮下标是两套：铁索只影响座位，救人类牌只影响按钮顺序。
-  let seatOrder = [...(ui.seatOrder ?? [])];
+  let seatOrder = fallbackSeatOrder(ui, ui.seatOrder ?? []);
+  if (beneficialTarget) seatOrder = rescueSeatOrder(ui, ui.seatOrder ?? []);
   if ((AUTO_BOT_CARD_NAMES_IRON_CHAIN as readonly string[]).includes(firstName)) seatOrder = [];
-  if (isRescueCardExact(firstName)) seatOrder = rescueSeatOrder(ui, seatOrder);
+  if (isRescueCardExact(firstName)) seatOrder = rescueSeatOrder(ui, ui.seatOrder ?? []);
+  if (beneficialTarget && selectedSeatIds(ui.seats).length > 0) {
+    clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'));
+    return true;
+  }
   let buttonOrder: readonly number[] = AUTO_BOT_DEFAULT_BUTTON_ORDER;
   if (isRescueCardName(ui, firstName)) buttonOrder = AUTO_BOT_RESCUE_BUTTON_ORDER;
   if (modeFlag === AUTO_BOT_MODE_FLAG_HUANG_GAI) buttonOrder = AUTO_BOT_FAST_MODE_BUTTON_ORDER;
-  if (allowPassButtons && clickReferenceButtonByIndex(ui.buttons, buttonOrder[0]!)) return true;
+  if (!beneficialTarget && allowPassButtons && clickFallbackActionButtonInOrder(ui, buttonOrder)) return true;
   const seatClicked = clickSeatInOrder(ui, seatOrder);
+  if (beneficialTarget && seatClicked) {
+    clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'));
+    return true;
+  }
   const hasSelection = pickedSomething || readSelectedCardIds(ui.self).length > 0;
   // 烧条出牌时没选中东西不能点确定，避免把按钮栏里的结束出牌当成确认。
-  if ((allowPassButtons || hasSelection) && clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'))) return true;
+  if (!beneficialTarget && (allowPassButtons || hasSelection)
+    && clickReferenceButton(findReferenceButton(ui.buttons, 'btnOK'))) return true;
   if (readSelectedCardIds(ui.self).length) return true;
-  const buttonClicked = allowPassButtons ? clickButtonInOrder(ui, buttonOrder) : false;
+  if (!hasSelection && clickFallbackPlaySkill(ui)) return true;
+  const buttonClicked = allowPassButtons ? clickFallbackPassButtonInOrder(ui, buttonOrder) : false;
   return pickedSomething || seatClicked || buttonClicked;
 }
 
@@ -657,9 +946,9 @@ export function executeTwoHumanCancel(ui: AutoBotInteraction, selfId: number): b
 }
 
 /**
- * 参考 dP：同一份选择上下文、回合、阶段和当前座位沿用同一代次。
- * 第二个参数为 false 时去掉对象身份，补充选中牌和协议类名，供本地兜底节流使用；
- * 游戏重建同内容的 SelectContext 时，节流键保持不变。
+ * 同一份询问内容、回合、阶段和当前座位沿用同一代次。
+ * 键只由内容决定，包含询问文案、选牌数量、技能号和类名、选中牌、可用按钮名与选项组；
+ * 游戏重建同内容的 SelectContext 时键保持不变，内容变化才建立新代次。
  */
 export function buildDecisionKey(input: {
   context: NativeRecord | null;
@@ -669,23 +958,23 @@ export function buildDecisionKey(input: {
   selector: NativeRecord | null;
   buttons: unknown[];
   extra?: string;
-}, includeContextIdentity = true): string {
+}): string {
   const context = input.context;
-  const contextId = includeContextIdentity ? uiId(context) : 0;
+  const skill = record(context?.Skill);
   const specifySkill = context?.SpecifySkillId
-    ?? record(context?.Skill)?.SkillId
-    ?? record(context?.Skill)?.ID
+    ?? skill?.SkillId
+    ?? skill?.ID
     ?? '';
+  const selectedCards = Array.isArray(context?.SelectedCardIds)
+    ? (context!.SelectedCardIds as unknown[]).join(',')
+    : '';
   const selectorSkill = input.selector?.visible
     ? (record(input.selector.spell)?.SkillId ?? 'selector')
     : '';
-  const enabledNames = contextId
-    ? ''
-    : input.buttons.filter(isReferenceButtonEnabled)
-      .map((button) => String(record(button)?.name ?? ''))
-      .join(',');
-  const base = [
-    contextId,
+  const enabledNames = input.buttons.filter(isReferenceButtonEnabled)
+    .map((button) => String(record(button)?.name ?? ''))
+    .join(',');
+  return [
     input.turnCount,
     input.phase,
     input.currentId,
@@ -693,11 +982,14 @@ export function buildDecisionKey(input: {
     context?.message || '',
     context?.SelectCountMin ?? '',
     context?.SelectCountMax ?? '',
+    context?.purpose ?? context?.Purpose ?? '',
+    context?.targetname ?? context?.TargetName ?? '',
     selectorSkill,
-    enabledNames
-  ];
-  if (!includeContextIdentity) base.push(input.extra ?? '');
-  return base.join('|');
+    enabledNames,
+    selectedCards,
+    String(skill?.ClassName ?? skill?._className_ ?? ''),
+    input.extra ?? ''
+  ].join('|');
 }
 
 /** 参考 dQ：官方步骤签名；重复推荐不能算推进，签名变化才立即执行下一步。 */

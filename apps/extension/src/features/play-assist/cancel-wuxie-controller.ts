@@ -15,6 +15,8 @@ import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { everyInterval } from '../../runtime/shared-ticker.ts';
 import type { GameEventBus } from '../../runtime/game-event-bus.ts';
 import { PLAY_ASSIST_CANCEL_WUXIE_KEY } from './play-assist-settings.ts';
+import { isTrusteeOnlyMode } from '../auto-bot/auto-bot-mode.ts';
+import { readButtonBar, readCardContainer, readSelectContext, readSpellSelector } from '../auto-bot/auto-bot-ui.ts';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -40,12 +42,16 @@ function skillId(value: unknown): number {
 }
 
 function canClick(button: UnknownRecord | null): button is UnknownRecord {
-  return !!button && !button.destroyed && button.visible !== false
-    && (button.enabled ?? button._enabled) === true;
+  const enabled = button?.enabled ?? button?._enabled;
+  return !!button && !button.destroyed && button.visible !== false && !button.disabled
+    && (enabled === true || enabled === 1);
 }
 
-function buttonBar(self: UnknownRecord | null): UnknownRecord | null {
-  return asRecord(self?.Pt) ?? asRecord(self?.buttonBar) ?? asRecord(self?.ButtonBar);
+function ignoreButton(bar: UnknownRecord | null): UnknownRecord | null {
+  if (!bar || bar.destroyed || bar.visible === false) return null;
+  const buttons = Array.isArray(bar.btns) ? bar.btns : [];
+  return [bar.btnIgnoreWuxie, ...buttons].map(asRecord).find(button =>
+    canClick(button) && button.visible === true && (button === bar.btnIgnoreWuxie || button.name === 'btnIgnoreWuxie')) ?? null;
 }
 
 /** 当前是否在询问无懈可击；任何模式都认。 */
@@ -53,12 +59,12 @@ export function isWuxiePrompt(scene: unknown): boolean {
   const game = asRecord(scene);
   if (!game) return false;
   const self = asRecord(game.SelfSeatUi) ?? asRecord(game.selfSeatUi);
-  const container = asRecord(self?.cardContainer);
-  const context = asRecord(container?.selectCardContext) ?? asRecord(container?.SelectContext);
-  const selector = asRecord(self?.spellSelector) ?? asRecord(self?.SpellSelector);
+  const context = readSelectContext(self);
+  const selector = readSpellSelector(self);
   return Number(context?.SpecifySkillId) === WUXIE_SPELL_ID
     || skillId(context?.Skill) === WUXIE_SPELL_ID
-    || (!!selector?.visible && skillId(selector.spell) === WUXIE_SPELL_ID);
+    || (!!selector?.visible && skillId(selector.spell) === WUXIE_SPELL_ID)
+    || !!ignoreButton(readButtonBar(self));
 }
 
 /** 优先点选项弹窗的取消；没有弹窗时点操作栏的取消。 */
@@ -66,8 +72,9 @@ export function cancelWuxiePrompt(scene: unknown): boolean {
   if (!isWuxiePrompt(scene)) return false;
   const game = asRecord(scene)!;
   const self = asRecord(game.SelfSeatUi) ?? asRecord(game.selfSeatUi);
-  const selector = asRecord(self?.spellSelector) ?? asRecord(self?.SpellSelector);
+  const selector = readSpellSelector(self);
   if (selector?.visible) {
+    if (skillId(selector.spell) && skillId(selector.spell) !== WUXIE_SPELL_ID) return false;
     const buttons = Array.isArray(selector.btnList) ? selector.btnList : [];
     const cancel = buttons.map(asRecord).find((button) => {
       if (!canClick(button)) return false;
@@ -76,16 +83,17 @@ export function cancelWuxiePrompt(scene: unknown): boolean {
       return button.name === CANCEL_BUTTON_NAME || sendData === CANCEL_BUTTON_SEND_DATA
         || (sendData === EMPTY_BUTTON_SEND_DATA && !data?.callBack);
     });
-    if (!cancel || typeof selector.btnClick !== 'function') return false;
-    selector.btnClick(cancel);
-    return true;
+    if (cancel && typeof selector.btnClick === 'function') {
+      selector.btnClick(cancel);
+      return true;
+    }
   }
-  const bar = buttonBar(self);
-  if (!bar || bar.visible === false) return false;
+  const bar = readButtonBar(self);
+  if (!bar || bar.destroyed || bar.visible === false) return false;
   const buttons = Array.isArray(bar.btns) ? bar.btns : [];
   const cancel = buttons.map(asRecord).find(
     (button) => button?.name === CANCEL_BUTTON_NAME && canClick(button)
-  );
+  ) ?? ignoreButton(bar);
   if (!cancel) return false;
   if (typeof bar.Button_Click === 'function') bar.Button_Click(cancel);
   else if (typeof cancel.onClick === 'function') cancel.onClick();
@@ -150,7 +158,7 @@ export function installCancelWuxieController(
   }
 
   function check(): void {
-    if (configStore.get(PLAY_ASSIST_CANCEL_WUXIE_KEY) !== true) {
+    if (configStore.get(PLAY_ASSIST_CANCEL_WUXIE_KEY) !== true || isTrusteeOnlyMode(configStore)) {
       submittedBar = submittedSelector = UNSET_REVISION;
       return;
     }
@@ -161,7 +169,7 @@ export function installCancelWuxieController(
       return;
     }
     const self = asRecord(scene?.SelfSeatUi) ?? asRecord(scene?.selfSeatUi);
-    const selector = asRecord(self?.spellSelector) ?? asRecord(self?.SpellSelector);
+    const selector = readSpellSelector(self);
     if (selector?.visible && submittedSelector === selectorRevision) return;
     if (!selector?.visible && submittedBar === barRevision) return;
     try {
@@ -185,9 +193,9 @@ export function installCancelWuxieController(
   function bindUi(): void {
     const scene = currentGame();
     const self = asRecord(scene?.SelfSeatUi) ?? asRecord(scene?.selfSeatUi);
-    const bar = buttonBar(self);
-    const selector = asRecord(self?.spellSelector) ?? asRecord(self?.SpellSelector);
-    const container = asRecord(self?.cardContainer);
+    const bar = readButtonBar(self);
+    const selector = readSpellSelector(self);
+    const container = readCardContainer(self);
     if (uiBound && self === currentSelf && bar === currentBar
       && selector === currentSelector && container === currentContainer) return;
     patcher.restoreAll();
@@ -204,6 +212,7 @@ export function installCancelWuxieController(
     // 避免先显示确认/取消和倒计时，再模拟点击。
     patcher.wrap(self, 'checkActivateSpellCanIgnore', (original) => function (this: UnknownRecord, ...args: unknown[]) {
       if (configStore.get(PLAY_ASSIST_CANCEL_WUXIE_KEY) === true
+        && !isTrusteeOnlyMode(configStore)
         && skillId(args[0]) === WUXIE_SPELL_ID && this.seat
         && typeof this.Cancel === 'function') {
         if (typeof this.HideCountdownTimer === 'function') this.HideCountdownTimer();

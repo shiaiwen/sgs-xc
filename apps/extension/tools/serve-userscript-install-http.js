@@ -77,11 +77,8 @@ export function startUserscriptInstallHttpServer(options) {
       res.end();
       return;
     }
-    if (options.loaderSource && reqPath === USERSCRIPT_DEV_LOADER_PATH) {
-      respondUserscript(res, options.loaderSource, 'invalid loader script');
-      return;
-    }
-    if (reqPath !== INSTALL_PATH) {
+    const installingLoader = options.loaderSource && reqPath === USERSCRIPT_DEV_LOADER_PATH;
+    if (!installingLoader && reqPath !== INSTALL_PATH) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('not found');
       return;
@@ -107,6 +104,14 @@ export function startUserscriptInstallHttpServer(options) {
         res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('waiting for build');
         return;
+      }
+      if (installingLoader) {
+        if (!body.includes('==UserScript==') || !body.includes('__XIAOCHAO_STARTUP__') || !/^\/\/ @version\s+\S+-dev\./m.test(body)) {
+          res.writeHead(503);
+          res.end('waiting for dev build');
+          return;
+        }
+        body = options.loaderSource(body);
       }
       respondUserscript(res, body, 'invalid script header');
     });

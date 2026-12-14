@@ -12,9 +12,18 @@ export interface AutoBotWinTaskStatus {
   generalName: string;
   current: number | null;
   target: number | null;
-  remaining: number | null;
 }
 interface Target { generalId: number; current: number; required: number; taskId?: number }
+function compareWinProgress(left: Target, right: Target): number {
+  return right.current - left.current || left.generalId - right.generalId;
+}
+export interface AchievementStat extends Target {
+  name: string;
+  description: string;
+  completed: boolean;
+  finishedAt: number;
+  skills: { description: string; completed: boolean }[];
+}
 const record = (value: unknown): Row | null => value && typeof value === 'object' ? value as Row : null;
 /** 解码对象的访问器和 ProtoObj 常分别保存字段；按字段合并，不能整份覆盖其中一层。 */
 const body = (value: unknown): Row => {
@@ -33,6 +42,7 @@ export function createAutoBotWinTask(options: {
   locator: LayaObjectLocator;
   globalObject: LayaRuntimeWindow;
   getMode(): Mode | null;
+  reuseDianJiang?(): boolean;
   getConfig(mode: Mode): AutoBotTaskConfig | null;
   getGeneralName(id: number): string | null;
   account(): string;
@@ -44,7 +54,9 @@ export function createAutoBotWinTask(options: {
   let target: Target | null = null;
   /** 本次挂机轮次内点将不可用的武将；换下一个候选，避免每局重复失败。 */
   const blocked = new Set<number>();
-  let snapshot: { finishes: Map<number, number>; progress: Map<number, number> } | null = null;
+  type Snapshot = { finishes: Map<number, number>; progress: Map<number, number> };
+  let snapshot: Snapshot | null = null;
+  let report: { name: string; account: string; data: Snapshot | null } | null = null;
   let requestedAt: number | null = null;
   let nextRequest = 0;
   let requestedNickname = '';
@@ -70,16 +82,16 @@ export function createAutoBotWinTask(options: {
   const caller = {};
   function nickname(): string {
     const self = readUserDataSelf(globalObject);
-    return String(self?.NickNameForLocal ?? self?.Nickname ?? self?.nickname ?? '').trim();
+    return String(self?.NickNameForLocal || self?.NickName || self?.Nickname || self?.nickname || '').trim();
   }
-  function setStatus(message: string, selected = target, remaining = status?.remaining ?? null): void {
-    status = describe(message, selected, remaining);
+  function setStatus(message: string, selected = target): void {
+    status = describe(message, selected);
   }
-  function describe(message: string, selected: Target | null, remaining: number | null): AutoBotWinTaskStatus {
+  function describe(message: string, selected: Target | null): AutoBotWinTaskStatus {
     return {
       message, generalId: selected?.generalId ?? null,
       generalName: selected ? options.getGeneralName(selected.generalId) || `武将 ${selected.generalId}` : '',
-      current: selected?.current ?? null, target: selected?.required ?? null, remaining
+      current: selected?.current ?? null, target: selected?.required ?? null
     };
   }
   function clearPoint(): void {
@@ -106,13 +118,14 @@ export function createAutoBotWinTask(options: {
     if (!preserveStatus) status = null;
   }
   function requestAchievements(now: number): void {
-    if (snapshot || now < nextRequest || requestedAt !== null && now - requestedAt < 5000) return;
+    if (snapshot || now < nextRequest) return;
     const manager = locator.manager('AchievementManager');
     const name = nickname();
     if (!name || typeof manager?.sendGetAchInfo !== 'function') {
-      if (!target) setStatus('等待游戏战功接口就绪');
+      setStatus(!name ? '等待游戏角色昵称同步' : '等待游戏战功接口就绪');
       return;
     }
+    setStatus(requestedAt === null ? '正在读取百胜战功进度' : '战功读取超时，正在重试');
     requestedNickname = name;
     requestedAt = now;
     nextRequest = now + 15000;
@@ -254,7 +267,9 @@ export function createAutoBotWinTask(options: {
       const current = ach.criteria.reduce((sum, c) => sum + (snapshot!.progress.get(c.id) ?? 0), 0);
       const completed = (snapshot.finishes.get(ach.id) ?? 0) > 0 || required > 0 && current >= required;
       const old = details.get(ach.generalId);
-      if (!old || completed || current > old.current) details.set(ach.generalId, { generalId: ach.generalId, required, current, completed });
+      if (!old || (old.completed !== completed ? completed : current > old.current)) {
+        details.set(ach.generalId, { generalId: ach.generalId, required, current, completed });
+      }
     }
     return details;
   }
@@ -262,25 +277,26 @@ export function createAutoBotWinTask(options: {
     if (options.getMode() === 'directed') {
       const generals = record(locator.manager('GameGeneralManager'));
       if (typeof generals?.HasGeneral !== 'function') { setStatus('等待已拥有武将数据'); return false; }
-      if (!snapshot) { setStatus('正在读取百胜战功进度'); return false; }
+      if (!snapshot) return false;
       const details = achievementDetails();
       if (!details.size) return pause('未读取到百胜战功配置，请重新加载游戏');
       const owned = [...details.values()].filter((row) =>
         !row.completed && row.required > 0 && generals.HasGeneral(row.generalId));
-      if (!owned.length) { target = null; setStatus('已拥有武将的百胜战功已全部完成', null, 0); return pause('已拥有武将的百胜战功已全部完成'); }
+      if (!owned.length) { target = null; setStatus('已拥有武将的百胜战功已全部完成'); return pause('已拥有武将的百胜战功已全部完成'); }
       const available = owned.filter((row) => !blocked.has(row.generalId));
       if (!available.length) {
         target = null;
-        setStatus('当前武将均无法点将', null, 0);
+        setStatus('当前武将均无法点将', null);
         return pause('当前武将均无法点将，请检查点将条件后重新开启');
       }
-      // 当前点将位优先；没有时沿用上一目标，最后按剩余胜场从少到多挑选。
-      const selected = Number(manager.getfigureState(2));
-      target = available.find((row) => row.generalId === selected)
-        ?? available.find((row) => row.generalId === target?.generalId)
-        ?? [...available].sort((a, b) => (a.required - a.current) - (b.required - b.current)
-          || a.generalId - b.generalId)[0];
-      setStatus('准备点将', target, owned.length);
+      let preferred: Target | undefined;
+      if (options.reuseDianJiang?.()) {
+        const selected = Number(manager.getfigureState(2));
+        preferred = available.find(row => row.generalId === selected)
+          ?? available.find(row => row.generalId === target?.generalId);
+      }
+      target = preferred ?? available.sort(compareWinProgress)[0];
+      setStatus('准备点将');
     } else {
       if (!officerRows) {
         if (waitingProgressSince !== null) {
@@ -301,17 +317,17 @@ export function createAutoBotWinTask(options: {
         });
       }
       if (!officerRows.length && claimed.size && officerMessage === '等待官阶任务前置领取') {
-        setStatus(officerMessage, null, 0);
+        setStatus(officerMessage, null);
         return false;
       }
       const available = blocked.size ? officerRows.filter((row) => !blocked.has(row.generalId)) : officerRows;
       target = available[0] ?? null;
       if (!target) {
         const message = officerRows.length ? '已拥有的专精武将均不可点将，请检查点将条件' : officerMessage;
-        setStatus(message, null, 0);
+        setStatus(message, null);
         return pause(message);
       }
-      setStatus('准备点将；小号请使用慢刷', target, available.length);
+      setStatus('准备点将；小号请使用慢刷');
     }
     return !!target;
   }
@@ -413,12 +429,65 @@ export function createAutoBotWinTask(options: {
     } catch { return pause('点将失败，请检查反贼位和点将卡后重新开启'); }
     return false;
   }
+  async function readAchievements(): Promise<AchievementStat[]> {
+    const name = nickname();
+    const manager = locator.manager('AchievementManager');
+    if (!name || typeof manager?.sendGetAchInfo !== 'function') throw new Error('请登录游戏后重试');
+    const request: NonNullable<typeof report> = { name, account: options.account(), data: null };
+    report = request;
+    try {
+      const deadline = Date.now() + 15000;
+      if (requestedAt === null || requestedNickname !== name || Date.now() >= nextRequest) {
+        manager.sendGetAchInfo(name, 0);
+      }
+      while (report === request && request.account === options.account()) {
+        const config = options.getConfig('directed');
+        const generals = record(locator.manager('GameGeneralManager'));
+        if (config && request.data && typeof generals?.HasGeneral === 'function') {
+          const { finishes, progress } = request.data;
+          const stats = new Map<number, AchievementStat>();
+          for (const achievement of config.achievements) {
+            const { generalId, criteria, description } = achievement;
+            if (!generals.HasGeneral(generalId)) continue;
+            const required = criteria.reduce((sum, item) => sum + item.count, 0);
+            const current = criteria.reduce((sum, item) => sum + (progress.get(item.id) ?? 0), 0);
+            const finishedAt = finishes.get(achievement.id) ?? 0;
+            const completed = finishedAt > 0 || current >= required;
+            const old = stats.get(generalId);
+            if (old && (old.completed !== completed ? old.completed : old.current >= current)) continue;
+            stats.set(generalId, {
+              generalId, required, current, completed, finishedAt, description: description || '',
+              name: options.getGeneralName(generalId) || '武将 ' + generalId, skills: []
+            });
+          }
+          for (const skill of config.skillAchievements ?? []) {
+            stats.get(skill.generalId)?.skills.push({ description: skill.description, completed: (finishes.get(skill.id) ?? 0) > 0 });
+          }
+          if (!stats.size) throw new Error('未读取到已拥有武将的百胜配置，请稍后刷新');
+          return [...stats.values()].sort((left, right) => Number(left.completed) - Number(right.completed)
+            || (left.completed ? (left.finishedAt || Infinity) - (right.finishedAt || Infinity) : compareWinProgress(left, right))
+            || left.generalId - right.generalId);
+        }
+        if (Date.now() >= deadline) throw new Error('战功读取超时，请刷新重试');
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      throw new Error('战功查询已取消');
+    } finally {
+      if (report === request) report = null;
+    }
+  }
   function filterMessage(payload: Row, className: string): void {
     officerMessageReceived(payload, className);
-    if (options.getMode() !== 'directed') return;
-    const data = body(payload);
-    if (/ClientDbsGetuserachinfoRep$/.test(className) && requestedAt !== null) {
-      if (Number(data.requestType) !== 0 || data.NickName && String(data.NickName) !== requestedNickname || !Array.isArray(data.Achs)) return;
+    const directed = options.getMode() === 'directed';
+    if (!directed && !report) return;
+    if (!/ClientDbsGetuserachinfoRep$|GsClientAchievementProgressUpdate$/i.test(className)) return;
+    const protocol = record(payload.Protocol) ?? record(payload.protocol) ?? payload;
+    const data = body(protocol);
+    if (/ClientDbsGetuserachinfoRep$/i.test(className)) {
+      if (Number(data.requestType) !== 0 || !Array.isArray(data.Achs)) return;
+      const forReport = report && report.account === options.account() && (!data.NickName || String(data.NickName) === report.name);
+      const forTask = directed && requestedAt !== null && (!data.NickName || String(data.NickName) === requestedNickname);
+      if (!forReport && !forTask) return;
       const finishes = new Map<number, number>();
       const progress = new Map<number, number>();
       for (const entry of data.Achs) {
@@ -428,7 +497,10 @@ export function createAutoBotWinTask(options: {
         if (type & 1) finishes.set(id, Math.max(finishes.get(id) ?? 0, value));
         else if (type & 2) progress.set(id, Math.max(progress.get(id) ?? 0, value));
       }
+      if (report && forReport) report.data = { finishes, progress };
+      if (!forTask) return;
       snapshot = { finishes, progress }; requestedAt = null;
+      if (!target) setStatus('百胜战功已读取，等待选择武将');
       if (target) {
         const updated = achievementDetails().get(target.generalId);
         if (updated) { target = updated; setStatus('百胜战功进度已更新'); }
@@ -445,11 +517,12 @@ export function createAutoBotWinTask(options: {
     if (options.getMode() === 'directed') { snapshot = null; requestedAt = null; nextRequest = Date.now() + 1000; }
   }
   return {
-    tick, prepare, filterMessage, settled, reset, refreshOfficer, clearOfficer,
+    tick, prepare, filterMessage, settled, reset, refreshOfficer, clearOfficer, readAchievements,
+    cancelReport: () => { report = null; },
     configReady: () => configReady(),
     get officerStatus() {
-      if (!matchesOfficerAccount()) return describe('等待当前账号同步', null, null);
-      return status ?? describe(officerMessage, officerRows?.[0] ?? null, officerRows?.length ?? null);
+      if (!matchesOfficerAccount()) return describe('等待当前账号同步', null);
+      return status ?? describe(officerMessage, officerRows?.[0] ?? null);
     },
     get status() { return status; },
     get generalId() { return options.getMode() === 'officer' && !matchesOfficerAccount() ? null : target?.generalId ?? null; }

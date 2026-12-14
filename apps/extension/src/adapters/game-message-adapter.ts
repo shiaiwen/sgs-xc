@@ -154,7 +154,7 @@ export function parseGsCUpdateHpNotification(payload: UnknownRecord): HpUpdatePa
     if (seatId === null) continue;
     const maxHp = readNonNegativeInteger(body, ['MaxHp', 'MaxHP', 'maxHp', 'maxHP', 'MaxHP']);
     if (maxHpOnly) {
-      return { seatId, hp: null, maxHp, maxHpOnly: true };
+      return { seatId, hp: null, maxHp: maxHp ?? readNonNegativeInteger(body, ['HP', 'Hp', 'hp']), maxHpOnly: true };
     }
     const hp = readNonNegativeInteger(body, [
       'HP', 'Hp', 'hp', 'CurHp', 'curHp', 'CurrentHp', 'currentHp', 'DestHp', 'destHp'

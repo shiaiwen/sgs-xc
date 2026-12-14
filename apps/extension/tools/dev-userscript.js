@@ -70,7 +70,7 @@ let installHttpServer;
 void startUserscriptInstallHttpServer({
   root,
   port: INSTALL_HTTP_PORT,
-  loaderSource: createUserscriptDevLoader(root)
+  loaderSource: createUserscriptDevLoader
 }).then((server) => {
   installHttpServer = server;
 });

@@ -37,6 +37,8 @@ export const AUTO_BOT_DATE_LENGTH = 10;
 export const AUTO_BOT_WIN_RESULT = 0;
 /** 对局内看门狗间隔；参考 deal 每秒评估一次，正常出牌仍由事件驱动。 */
 export const AUTO_BOT_WATCHDOG_MS = 1000;
+/** 官方推荐请求没有回包时的重试间隔；同一询问内按这个间隔重新请求。 */
+export const AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS = 1500;
 /** 官方没有可执行步骤时，从首次看到起等这么久再走本地。 */
 export const AUTO_BOT_OFFICIAL_FIRST_WAIT_MS = 1000;
 /** 官方同一步签名未变时最多等这么久；签名变化会立即执行下一步。 */
@@ -82,6 +84,31 @@ export const AUTO_BOT_COLOR_OPTION_RED = 1;
 export const AUTO_BOT_COLOR_OPTION_BLACK = 2;
 /** 无懈可击会保护的延时锦囊：乐不思蜀、兵粮寸断。 */
 export const AUTO_BOT_DELAYED_TRICK_SPELL_IDS = [15, 84] as const;
+/** 卡牌基础类型里的锦囊值，对应游戏 CardBaseType 的 JINNANG 位。 */
+export const AUTO_BOT_CARD_BASE_TYPE_JINNANG = 4;
+/** 卡牌配置里的锦囊类型编号。 */
+export const AUTO_BOT_CARD_TYPE_TRICK = 2;
+/** 选牌收益从高到低的牌名顺序；五谷、选牌、观星等窗口按它判断牌的价值。 */
+export const AUTO_BOT_CARD_VALUE_PRIORITY = [
+  '无中生有', '桃', '无懈可击', '闪', '杀', '酒',
+  '过河拆桥', '顺手牵羊', '决斗', '乐不思蜀', '兵粮寸断',
+  '铁索连环', '南蛮入侵', '万箭齐发', '桃园结义', '五谷丰登', '火攻', '借刀杀人',
+  '诸葛连弩', '八卦阵', '仁王盾', '藤甲', '白银狮子',
+  '雌雄双股剑', '青釭剑', '寒冰剑', '丈八蛇矛', '贯石斧', '方天画戟', '麒麟弓',
+  '骅骝', '赤兔', '大宛', '紫骍', '的卢', '爪黄飞电', '绝影'
+] as const;
+/** 选择弹窗里表示取消的按钮名；本地兜底优先避开这些选项。 */
+export const AUTO_BOT_CANCEL_OPTION_NAMES = ['btnCancel'] as const;
+/** 选择弹窗里表示取消或不发动的文案；本地兜底优先避开这些选项。 */
+export const AUTO_BOT_CANCEL_OPTION_LABELS = ['取消', '不发动', '放弃'] as const;
+/** 选择弹窗取消选项的 sendData 值。 */
+export const AUTO_BOT_CANCEL_SEND_DATA = 255;
+/** 操作栏里结束出牌或放弃的按钮名。 */
+export const AUTO_BOT_DISCARD_BUTTON_NAME = 'btnDiscard';
+/** 出牌阶段选择上下文的用途值，对应游戏 GAt.DEAL。 */
+export const AUTO_BOT_SELECT_PURPOSE_DEAL = 'deal';
+/** 给牌选择上下文的用途值，对应游戏 GAt.GIVE。 */
+export const AUTO_BOT_SELECT_PURPOSE_GIVE = 'give';
 /** 参考 1.7.07 用这个牌名判断是否需要按救人顺序选目标。 */
 export const AUTO_BOT_CARD_NAMES_IRON_CHAIN = ['铁索'] as const;
 /** 桃/粽/生死：优先选择濒死角色。 */
@@ -100,9 +127,7 @@ export const AUTO_BOT_HUANGGAI_POINT_ITEM_ID = 0xb;
 export const AUTO_BOT_KUROU_SKILL_ID = 0x3e;
 /** 苦肉之间用来结束回合/确认的按钮栏下标顺序。 */
 export const AUTO_BOT_HUANGGAI_PASS_BUTTON_ORDER = [3, 1, 0] as const;
-/** 慢刷等待对局达到的秒数。 */
-export const AUTO_BOT_HUANGGAI_SLOW_WAIT_SECONDS = 55;
-/** 慢刷 55 秒前烧条出牌的最小间隔，避免同一倒计时条下连续出牌。 */
+/** 慢刷等待期间烧条出牌的最小间隔，避免同一倒计时条下连续出牌。 */
 export const AUTO_BOT_HUANGGAI_BURN_INTERVAL_MS = 3000;
 /** 盖主速苦小号坐的主公座位号，按房间列表的 1 基座位号。 */
 export const AUTO_BOT_HUANGGAI_LORD_SEAT_NUMBER = 1;
@@ -125,5 +150,7 @@ export const AUTO_BOT_DEGRADED_TRUSTEE_STATE = 3;
 export const AUTO_BOT_AI_CONTROL_STATES = [2, 3, 7, 9] as const;
 /** DATA_PLAYSER_ONLINE_STATUS：座位在线与托管状态。 */
 export const AUTO_BOT_ONLINE_STATUS_STATE_ID = 600;
-/** 原生操作栏零张选牌询问的技能号。 */
-export const SKIP_SELECT_SKILL_ID = 700;
+/** 木牛流马技能号。 */
+export const AUTO_BOT_WOOD_OX_SKILL_ID = 0x2bc;
+/** 原生操作栏零张选牌询问的技能号，与木牛流马同一技能号。 */
+export const SKIP_SELECT_SKILL_ID = AUTO_BOT_WOOD_OX_SKILL_ID;
