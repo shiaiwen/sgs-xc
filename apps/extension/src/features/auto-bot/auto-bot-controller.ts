@@ -608,7 +608,9 @@ export function installAutoBotController(configStore: XiaochaoConfigStore, optio
     // 结算/MVP/金兰等非对局窗口晚一拍处理即可，减少每 400ms 的显示树扫描。
     if (now - lastExtraWindowsAt >= AUTO_BOT_EXTRA_WINDOWS_MS) {
       lastExtraWindowsAt = now;
-      handleExtraBotWindows(locator, globalObject, session.kind);
+      handleExtraBotWindows(locator, globalObject, session.kind, {
+        skipSettlementMvp: configStore.get('block.mvpWindow') === true
+      });
     }
     selectGenerals();
     // 建房窗口通常在点开后的几百毫秒内出现；等窗口期间用短间隔补查，尽快点“确定”。

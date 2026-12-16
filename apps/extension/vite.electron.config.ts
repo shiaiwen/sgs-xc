@@ -37,6 +37,8 @@ export default defineConfig({
     minify: devFast ? false : 'esbuild',
     sourcemap: devFast ? false : true,
     reportCompressedSize: !devFast,
+    // 开发时合并连续保存，避免一次编辑触发多次重建和热更新。
+    watch: devFast ? { buildDelay: 1000 } : null,
     lib: {
       entry: resolve(import.meta.dirname, 'src/entries/electron.ts'),
       name: 'Xiaochao',

@@ -6,6 +6,9 @@ export function startUserscriptDevLoader(env) {
   let injectionError = '';
   let busy = false;
   let sequence = 0;
+  let candidate = '';
+  let candidateAt = 0;
+  const settleMs = Number(env.settleMs) || 0;
   const status = { state: 'starting', message: '', checkedAt: 0, appliedAt: 0 };
   env.page.__XIAOCHAO_DEV_LOADER_STATUS__ = status;
   const report = (state, message) => {
@@ -38,7 +41,17 @@ export function startUserscriptDevLoader(env) {
       if (!source.includes('==UserScript==') || !source.includes('__XIAOCHAO_STARTUP__')) throw new Error('本地服务未返回完整构建');
       // 启动失败后继续轮询新代码，但同一份失败构建不能反复拆装游戏钩子。
       if (source === attempted && injectionError) throw new Error(injectionError);
-      pending = source !== installed ? source : '';
+      const changed = source !== installed;
+      if (installed && changed && settleMs > 0) {
+        if (source !== candidate) {
+          candidate = source;
+          candidateAt = env.now();
+          return;
+        }
+        if (env.now() - candidateAt < settleMs) return;
+      }
+      candidate = '';
+      pending = changed ? source : '';
       if (!pending) {
         const startup = env.page.__XIAOCHAO_STARTUP__;
         if (startup?.state === 'failed') throw new Error(startup.error || '小抄启动失败');
@@ -85,7 +98,7 @@ export function startUserscriptDevLoader(env) {
   }
   env.registerMenu('检查小抄热更新', () => { void check(); });
   env.registerMenu('查看小抄热更新状态', () => env.alert(`加载器 ${env.version}：${status.message || status.state}`));
-  env.every(() => { void check(); }, 3000);
+  env.every(() => { void check(); }, 5000);
   void check();
   return { check, status };
 }
@@ -95,6 +108,7 @@ export function liveLoaderSource(snapshot = '', version = '') {
 page: unsafeWindow,
 version: ${JSON.stringify(version)},
 snapshot: ${JSON.stringify(snapshot)},
+settleMs: 1500,
 readSource: () => new Promise((resolve, reject) => GM_xmlhttpRequest({
 method: 'GET', url: 'http://127.0.0.1:5174/xiaochao-dev.user.js?hot=' + Date.now(),
 timeout: 8000, anonymous: true, headers: { 'Cache-Control': 'no-cache' },

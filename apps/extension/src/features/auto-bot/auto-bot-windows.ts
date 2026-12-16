@@ -452,6 +452,14 @@ export function clickPreferredGeneral(
   return clickGeneralUi(windowInstance, picked ?? (requireTarget ? null : firstSelectableGeneral(windowInstance.generalUis)), schedule, canAct);
 }
 
+/** 窗口加载完成并已挂到显示层后才允许关闭，避免打断刚创建的结算窗流程。 */
+function isWindowReadyToClose(win: UnknownRecord | null): win is UnknownRecord {
+  if (!win || win.destroyed || win.closeing === true) return false;
+  if (win.loading === true || win.isShowWait === true) return false;
+  if (win.visible === false) return false;
+  return Boolean(win.parent);
+}
+
 function closeWindow(win: UnknownRecord): boolean {
   for (const method of ['laterClose', 'CloseWin', 'Close', 'close', 'onClose']) {
     const fn = win[method];
@@ -991,12 +999,27 @@ export function handlePlayWindows(
   return handleWuGuWindow(locator, globalObject, onEvaluate);
 }
 
+const MVP_SETTLEMENT_WINDOW_NAMES = new Set([
+  'GameMvpWindow',
+  'GameZhanJiWindow',
+  'RogueLike1v1ZhanJiWindow'
+]);
+
+export interface HandleResultWindowOptions {
+  /** 屏蔽设置已接管 MVP/对局结果窗时不再重复关闭，避免同时推进结算流程。 */
+  skipSettlementMvp?: boolean;
+}
+
 /** 关掉结算一类会挡住托管的窗口。 */
-export function handleResultWindows(locator: LayaObjectLocator): boolean {
+export function handleResultWindows(
+  locator: LayaObjectLocator,
+  options: HandleResultWindowOptions = {}
+): boolean {
   let acted = false;
   for (const name of CLOSE_WINDOW_NAMES) {
+    if (options.skipSettlementMvp && MVP_SETTLEMENT_WINDOW_NAMES.has(name)) continue;
     const win = locator.window(name) ?? locator.findWindows(name)[0];
-    if (!win || win.destroyed || win.visible === false) continue;
+    if (!isWindowReadyToClose(win)) continue;
     if (closeWindow(win)) acted = true;
   }
   return acted;
@@ -1033,9 +1056,10 @@ function clickFirstChild(items: unknown, globalObject: LayaRuntimeWindow): boole
 export function handleExtraBotWindows(
   locator: LayaObjectLocator,
   globalObject: LayaRuntimeWindow,
-  kind: number
+  kind: number,
+  options: HandleResultWindowOptions = {}
 ): boolean {
-  let acted = handleResultWindows(locator);
+  let acted = handleResultWindows(locator, options);
   if (kind === 11 && handleRogue1v1Windows(locator, globalObject)) acted = true;
   return acted;
 }

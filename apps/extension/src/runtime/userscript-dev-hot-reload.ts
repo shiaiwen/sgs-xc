@@ -7,12 +7,19 @@ interface HotReloadOptions {
   blockedReason?(): string;
   execute(source: string): void;
   report(message: string): void;
+  /** 新构建需要保持稳定这么久才替换，避免构建多次写入时频繁重载；0 表示不等待。 */
+  settleMs?: number;
+  now?: () => number;
 }
 
 /** 构建内容变化后暂存，到大厅再替换小抄，保留游戏页面和登录会话。 */
 export function createDevHotReload(options: HotReloadOptions) {
   let previous: string | null = null;
   let pending: string | null = null;
+  let candidate: string | null = null;
+  let candidateAt = 0;
+  const settleMs = options.settleMs ?? 0;
+  const now = options.now ?? Date.now;
   let running = false;
   let disposed = false;
   return {
@@ -25,12 +32,20 @@ export function createDevHotReload(options: HotReloadOptions) {
         if (!source.includes('==UserScript==') || !source.includes('__XIAOCHAO_STARTUP__')) return;
         if (previous === null) previous = source;
         else if (source !== previous) {
+          if (source !== candidate) {
+            candidate = source;
+            candidateAt = now();
+            if (settleMs > 0) return;
+          } else if (settleMs > 0 && now() - candidateAt < settleMs) return;
           previous = source;
+          candidate = null;
           pending = source;
           const reason = options.blockedReason?.() || '';
           options.report(reason
             ? `发现新构建，${reason}，恢复后自动生效，无需刷新或重新登录`
             : '发现新构建，回到大厅后自动生效，无需刷新或重新登录');
+        } else {
+          candidate = null;
         }
         if (pending && options.isSafe()) {
           const next = pending;
@@ -84,7 +99,8 @@ export function installUserscriptDevHotReload(): void {
       const run = new Function(source);
       run();
     },
-    report(message) { console.info('[小抄热更新]', message); }
+    report(message) { console.info('[小抄热更新]', message); },
+    settleMs: 1500
   });
   const timer = window.setInterval(() => { void reload.check(); }, 5000);
   bag.__xcDevHotReloadDispose = () => { window.clearInterval(timer); reload.dispose(); };

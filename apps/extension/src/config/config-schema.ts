@@ -4,6 +4,10 @@
  */
 
 import { DDZ_AUTO_EXCHANGE_ID_LIMIT, DDZ_AUTO_EXCHANGE_STORAGE_KEY } from '../const/ddz-shop.ts';
+import {
+  SILVER_SHOP_AUTO_BUY_CONFIG_KEY,
+  SILVER_SHOP_AUTO_BUY_ID_LIMIT
+} from '../const/silver-shop.ts';
 import type { XiaochaoPanelTabId } from '../ui/panel/panel-model';
 
 /** 持久化文档版本号；读写时不一致会整份按 schema 回写。 */
@@ -100,6 +104,8 @@ export interface XiaochaoConfig {
   'update.autoUpdateEnabled': boolean;
   /** 斗地主商店里勾过自动兑换的商品编号，跟着账号配置上传。 */
   'ddzShop.autoExchangeIds': number[];
+  /** 银两商城里勾过自动购买的商品编号，跟着账号配置上传。 */
+  [SILVER_SHOP_AUTO_BUY_CONFIG_KEY]: number[];
 }
 
 export type XiaochaoConfigKey = keyof XiaochaoConfig;
@@ -344,6 +350,23 @@ export const CONFIG_SCHEMA: {
         seen.add(id);
         ids.push(id);
         if (ids.length >= DDZ_AUTO_EXCHANGE_ID_LIMIT) break;
+      }
+      ids.sort((left, right) => left - right);
+      return ids;
+    }
+  },
+  [SILVER_SHOP_AUTO_BUY_CONFIG_KEY]: {
+    defaultValue: [],
+    parse(value) {
+      if (!Array.isArray(value)) return undefined;
+      const ids: number[] = [];
+      const seen = new Set<number>();
+      for (const item of value) {
+        const id = Math.floor(Number(item));
+        if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+        if (ids.length >= SILVER_SHOP_AUTO_BUY_ID_LIMIT) break;
       }
       ids.sort((left, right) => left - right);
       return ids;

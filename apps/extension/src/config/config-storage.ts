@@ -25,9 +25,10 @@ interface StoredConfigDocument {
 
 /** 平台无关的配置读写面；createPlatformConfigStorage 是默认实现。 */
 export interface ConfigStorage {
-  read(): XiaochaoConfig;
-  write(config: XiaochaoConfig): void;
-  clear(): void;
+  /** accountId 不传时回退到当前登录账号；配置仓库会传自己已确定的账号，避免瞬时读不到账号时写错/丢弃。 */
+  read(accountId?: string): XiaochaoConfig;
+  write(config: XiaochaoConfig, accountId?: string): void;
+  clear(accountId?: string): void;
 }
 
 /** 还没读到游戏账号时的占位。这时只用默认值，不写盘。 */
@@ -51,9 +52,8 @@ export function accountConfigStorageKey(accountId: string): string {
 /** 使用平台设置 API 持久化，并负责损坏数据回退。 */
 export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigStorage {
   return {
-    read() {
+    read(accountId = currentConfigAccount()) {
       const defaults = getDefaultConfig();
-      const accountId = currentConfigAccount();
       if (accountId === NO_CONFIG_ACCOUNT) return defaults;
       const raw = platform.getSetting(accountConfigStorageKey(accountId));
       const document = parseStoredDocument(raw);
@@ -104,7 +104,14 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
       }
 
       if (shouldPersist) {
-        this.write(defaults);
+        // 仍写回读取时的账号，不能用瞬时读到的当前账号。
+        platform.setSetting(
+          accountConfigStorageKey(accountId),
+          JSON.stringify({
+            version: CONFIG_DOCUMENT_VERSION,
+            values: { ...defaults, 'autoBot.enabled': false }
+          })
+        );
         // 已经写进账号配置后删掉旧键，避免以后空配置又被旧勾选填回来。
         if (legacyExchangeKey) {
           try {
@@ -116,8 +123,7 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
       }
       return defaults;
     },
-    write(config) {
-      const accountId = currentConfigAccount();
+    write(config, accountId = currentConfigAccount()) {
       if (accountId === NO_CONFIG_ACCOUNT) return;
       const document: StoredConfigDocument = {
         version: CONFIG_DOCUMENT_VERSION,
@@ -125,8 +131,7 @@ export function createPlatformConfigStorage(platform: PlatformAdapter): ConfigSt
       };
       platform.setSetting(accountConfigStorageKey(accountId), JSON.stringify(document));
     },
-    clear() {
-      const accountId = currentConfigAccount();
+    clear(accountId = currentConfigAccount()) {
       if (accountId === NO_CONFIG_ACCOUNT) return;
       platform.removeSetting(accountConfigStorageKey(accountId));
     }

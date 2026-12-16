@@ -3,11 +3,21 @@ import { createMethodPatcher } from '../../runtime/method-patch';
 import { gameLoginAccountOf } from '../../runtime/game-account-session';
 import { isOfficialDiscountRechargeAllowed } from './discount-recharge';
 import { parseRechargeAmount, showCustomRechargePayment } from './custom-recharge-payment';
+import { drawGameCheckbox, type GameCheckboxPalette } from '../../ui/game-checkbox';
 
 type Node = Record<string, any>;
 const ENTRY_WIDTH = 252;
 const ENTRY_HEIGHT = 36;
 const ENTRY_GAP = 16;
+const CHECKBOX_SIZE = 17;
+const CHECKBOX_CHECK_POINTS = [4, 8, 7, 11, 13, 5] as const;
+const CHECKBOX_PALETTE: GameCheckboxPalette = {
+  fill: '#FFFDF3',
+  checkedFill: '#A9412B',
+  border: '#A88A5C',
+  checkedBorder: '#91331F',
+  check: '#FFFFFF'
+};
 
 /** 自定义金额只接管填入金额时的充值点击，固定档位仍走游戏原流程。 */
 export function installCustomRechargeController(
@@ -76,21 +86,19 @@ export function installCustomRechargeController(
       };
       paint();
       const checkbox = new laya.Sprite();
-      checkbox.size(17, 17);
-      checkbox.pos(10, (ENTRY_HEIGHT - 17) / 2);
+      checkbox.size(CHECKBOX_SIZE, CHECKBOX_SIZE);
+      checkbox.pos(10, (ENTRY_HEIGHT - CHECKBOX_SIZE) / 2);
       checkbox.mouseEnabled = true;
       const paintCheckbox = () => {
-        checkbox.graphics.clear();
-        checkbox.graphics.drawRect(0, 0, 17, 17, selected ? '#A9412B' : '#FFFDF3', selected ? '#91331F' : '#A88A5C', 1);
+        drawGameCheckbox(
+          checkbox.graphics,
+          selected,
+          { x: 0, y: 0, width: CHECKBOX_SIZE, height: CHECKBOX_SIZE },
+          CHECKBOX_PALETTE,
+          CHECKBOX_CHECK_POINTS
+        );
       };
       paintCheckbox();
-      const checkmark = new laya.Sprite();
-      checkmark.size(17, 17);
-      checkmark.visible = false;
-      checkmark.mouseEnabled = false;
-      checkmark.graphics.drawLine(4, 8, 7, 11, '#FFFFFF', 2);
-      checkmark.graphics.drawLine(7, 11, 13, 5, '#FFFFFF', 2);
-      checkbox.addChild(checkmark);
       entry.addChild(checkbox);
       const label = new laya.Text();
       Object.assign(label, { text: '自定义金额', fontSize: 13, bold: true, color: '#6C4328', font: 'Microsoft YaHei', mouseEnabled: true });
@@ -118,7 +126,6 @@ export function installCustomRechargeController(
       entry.addChild(validation);
       const toggle = () => {
         selected = !selected;
-        checkmark.visible = selected;
         input.mouseEnabled = selected;
         input.bgColor = selected ? '#FFFDF4' : '#E9DECA';
         validation.visible = false;
@@ -133,7 +140,7 @@ export function installCustomRechargeController(
       const current = state;
       current.reset = () => {
         current.close?.(); current.close = undefined; input.text = '';
-        selected = false; checkmark.visible = false; input.mouseEnabled = false;
+        selected = false; input.mouseEnabled = false;
         input.bgColor = '#E9DECA'; validation.visible = false;
         paint(); paintCheckbox();
       };

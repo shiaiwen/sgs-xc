@@ -15,7 +15,7 @@ export function rankNumber(card: Pick<GameCardMetadata, 'rank'>): number {
 }
 
 /** 生成双雄辅助文案。 */
-export function formatShuangxiong(cards: readonly CardFace[]): string {
+export function formatShuangxiong(cards: readonly CardColor[]): string {
   const { red, black } = countRedBlack(cards);
   const advice = red > black ? '弃 黑' : red < black ? '弃 红' : '平';
   return `【双雄】${advice}\n${red}红 ${black}黑`;
@@ -24,7 +24,14 @@ export function formatShuangxiong(cards: readonly CardFace[]): string {
 /**
  * 曹金玉：先看查到的花色，没有花色时再用牌上的红黑标记。1 是红，2 是黑。
  */
-export function formatCaojinyu(cards: readonly { suit: string; redBlack?: number }[]): string {
+export function formatCaojinyu(cards: readonly CardColor[]): string {
+  const { red, black } = countRedBlack(cards);
+  return `红 ${red}　黑 ${black}`;
+}
+
+type CardColor = { suit: string; redBlack?: number };
+
+function countRedBlack(cards: readonly CardColor[]): { red: number; black: number } {
   let red = 0;
   let black = 0;
   for (const card of cards) {
@@ -33,14 +40,7 @@ export function formatCaojinyu(cards: readonly { suit: string; redBlack?: number
     else if (card.redBlack === 1) red += 1;
     else if (card.redBlack === 2) black += 1;
   }
-  return `红 ${red}　黑 ${black}`;
-}
-
-function countRedBlack(cards: readonly CardFace[]): { red: number; black: number } {
-  return {
-    red: cards.filter((card) => card.suit === 'heart' || card.suit === 'diamond').length,
-    black: cards.filter((card) => card.suit === 'spade' || card.suit === 'club').length
-  };
+  return { red, black };
 }
 
 /** 生成击战辅助文案。 */

@@ -491,6 +491,7 @@ export default defineConfig({
   build: {
     outDir: 'dist/userscript',
     emptyOutDir: !userscriptDevFast,
+    watch: userscriptDevFast ? { buildDelay: 1000 } : null,
     rollupOptions: {
       output: {
         // 油猴只安装一个 .user.js；拆 chunk 会在游戏域名 404，bootstrap 永不执行。

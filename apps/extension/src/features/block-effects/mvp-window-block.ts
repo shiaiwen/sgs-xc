@@ -82,7 +82,6 @@ export function createMvpWindowBlock(options: MvpWindowBlockOptions): MvpWindowB
     enabled,
     isDisposed,
     later,
-    poll,
     consumeManualRecordView,
     onOpenWindow
   } = options;
@@ -92,7 +91,9 @@ export function createMvpWindowBlock(options: MvpWindowBlockOptions): MvpWindowB
   const openWindowHandlers = new Map<string, (event: unknown) => void>();
   const showWindowHookedTargets = new WeakSet<object>();
   const dismissedWindows = new WeakSet<object>();
-  const pendingNames = new Set<string>();
+  const handlingWindows = new WeakSet<object>();
+  const activeWaits = new Set<string>();
+  const cancelWaiters = new Set<() => void>();
 
   function tryHookUpdateBg(): boolean {
     if (updateBgHooked || !enabled()) return updateBgHooked;
@@ -107,44 +108,150 @@ export function createMvpWindowBlock(options: MvpWindowBlockOptions): MvpWindowB
     return updateBgHooked;
   }
 
-  function attemptCloseWindow(name: string): void {
-    if (!enabled() || isDisposed()) return;
+  function currentWindow(name: string): UnknownRecord | null {
     const win = locator.window(name) ?? locator.findWindows(name)[0];
-    if (!win || win.destroyed || dismissedWindows.has(win)) return;
-    if (name === 'RogueLike1v1ZhanJiWindow') {
-      if (win.isShare) return;
-      if (typeof win.onClickClose !== 'function') return;
-      dismissedWindows.add(win);
-      callMethod(win, 'onClickClose');
+    return win && !win.destroyed ? win : null;
+  }
+
+  /** 窗口必须加载完成并挂到显示层后才能走 laterClose，否则流程会带着空数据提前推进。 */
+  function isWindowReady(win: UnknownRecord): boolean {
+    if (win.destroyed || win.closeing) return false;
+    if (win.loading === true || win.isShowWait === true) return false;
+    if (win.visible === false) return false;
+    return Boolean(win.parent);
+  }
+
+  function waitForReadyWindow(name: string, alive: () => boolean): Promise<UnknownRecord | null> {
+    return new Promise((resolve) => {
+      let settled = false;
+      let findRetries = MVP_WINDOW_POLL_RETRIES;
+      let waitRetries = MVP_SHOW_WAIT_POLL_RETRIES;
+      let seen: UnknownRecord | null = null;
+      const finish = (value: UnknownRecord | null) => {
+        if (settled) return;
+        settled = true;
+        cancelWaiters.delete(cancelWait);
+        resolve(value);
+      };
+      const cancelWait = () => finish(null);
+      cancelWaiters.add(cancelWait);
+      const tick = () => {
+        if (settled) return;
+        if (!alive()) return finish(null);
+        const win = currentWindow(name);
+        if (win && win !== seen) {
+          seen = win;
+          waitRetries = MVP_SHOW_WAIT_POLL_RETRIES;
+        }
+        if (win) {
+          if (handlingWindows.has(win) || dismissedWindows.has(win)) return finish(null);
+          if (isWindowReady(win)) return finish(win);
+          if (waitRetries <= 0) return finish(null);
+          waitRetries -= 1;
+          later(tick, MVP_SHOW_WAIT_POLL_INTERVAL_MS);
+          return;
+        }
+        if (findRetries <= 0) return finish(null);
+        findRetries -= 1;
+        later(tick, MVP_WINDOW_POLL_INTERVAL_MS);
+      };
+      tick();
+    });
+  }
+
+  /** laterClose 只推进结算事件，部分窗口不会自己关闭；流程推进后把残留窗口直接关掉。 */
+  function closeIfStillOpen(win: UnknownRecord): void {
+    if (win.destroyed || win.closeing) return;
+    try {
+      if (typeof win.Close === 'function') callMethod(win, 'Close');
+      else if (typeof win.close === 'function') callMethod(win, 'close');
+    } catch {
+      // 窗口已销毁时忽略。
+    }
+  }
+
+  function closeRogueWindow(win: UnknownRecord): void {
+    if (win.isShare || typeof win.onClickClose !== 'function' || dismissedWindows.has(win)) {
+      handlingWindows.delete(win);
       return;
     }
-    if (consumeManualRecordView()) return;
-    if (typeof win.laterClose !== 'function') return;
     dismissedWindows.add(win);
-    callMethod(win, 'laterClose');
+    try {
+      callMethod(win, 'onClickClose');
+    } catch {
+      // 已标记处理，避免反复触发。
+    }
+  }
+
+  function attemptCloseWindow(name: string, scheduled: UnknownRecord): void {
+    if (isDisposed()) return;
+    if (!enabled()) {
+      handlingWindows.delete(scheduled);
+      return;
+    }
+    const win = currentWindow(name);
+    if (!win) {
+      handlingWindows.delete(scheduled);
+      return;
+    }
+    if (win !== scheduled) {
+      // 旧实例已被新窗口替换，重新等待当前窗口就绪。
+      handlingWindows.delete(scheduled);
+      dismissSettlementWindow(name);
+      return;
+    }
+    if (!isWindowReady(win) || dismissedWindows.has(win)) {
+      handlingWindows.delete(win);
+      return;
+    }
+    if (name === 'RogueLike1v1ZhanJiWindow') {
+      closeRogueWindow(win);
+      return;
+    }
+    if (consumeManualRecordView()) {
+      handlingWindows.delete(win);
+      return;
+    }
+    if (typeof win.laterClose !== 'function') {
+      handlingWindows.delete(win);
+      return;
+    }
+    dismissedWindows.add(win);
+    try {
+      callMethod(win, 'laterClose');
+    } catch {
+      // laterClose 抛错时仍继续直接关闭窗口。
+    }
+    closeIfStillOpen(win);
   }
 
   function dismissSettlementWindow(name: string): void {
-    if (!enabled() || isDisposed() || !isMvpBlockWindowName(name) || pendingNames.has(name)) return;
-    pendingNames.add(name);
-
+    if (!enabled() || isDisposed() || !isMvpBlockWindowName(name) || activeWaits.has(name)) return;
+    const existing = currentWindow(name);
+    if (existing && (handlingWindows.has(existing) || dismissedWindows.has(existing))) return;
+    activeWaits.add(name);
     void (async () => {
+      let win: UnknownRecord | null = null;
       try {
-      const win = await poll(() => {
-        const candidate = locator.window(name) ?? locator.findWindows(name)[0];
-        if (!candidate || candidate.destroyed) return null;
-        return candidate;
-      }, MVP_WINDOW_POLL_RETRIES, MVP_WINDOW_POLL_INTERVAL_MS);
-      if (!win || !enabled() || isDisposed()) return;
-      if (win.isShowWait) {
-        await poll(() => !win.isShowWait, MVP_SHOW_WAIT_POLL_RETRIES, MVP_SHOW_WAIT_POLL_INTERVAL_MS);
-      }
-      if (win.destroyed || !enabled() || isDisposed()) return;
-      if (name === 'RogueLike1v1ZhanJiWindow') attemptCloseWindow(name);
-      else later(() => attemptCloseWindow(name), MVP_CLOSE_DELAY_MS);
+        win = await waitForReadyWindow(name, () => enabled() && !isDisposed());
       } finally {
-        pendingNames.delete(name);
+        activeWaits.delete(name);
       }
+      if (!win || !enabled() || isDisposed()) return;
+      if (handlingWindows.has(win) || dismissedWindows.has(win)) return;
+      handlingWindows.add(win);
+      if (name === 'RogueLike1v1ZhanJiWindow') {
+        closeRogueWindow(win);
+        return;
+      }
+      later(() => {
+        if (isDisposed()) return;
+        if (!enabled()) {
+          handlingWindows.delete(win!);
+          return;
+        }
+        attemptCloseWindow(name, win!);
+      }, MVP_CLOSE_DELAY_MS);
     })();
   }
 
@@ -225,6 +332,9 @@ export function createMvpWindowBlock(options: MvpWindowBlockOptions): MvpWindowB
     ensureOpenWindowListener,
     ensureShowWindowHook,
     dispose() {
+      for (const cancel of [...cancelWaiters]) cancel();
+      cancelWaiters.clear();
+      activeWaits.clear();
       unbindOpenWindowListeners();
     }
   };

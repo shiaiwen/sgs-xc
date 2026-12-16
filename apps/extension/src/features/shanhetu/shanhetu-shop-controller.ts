@@ -206,6 +206,10 @@ export function buildShanhetuShopPreviewItems(
       });
       continue;
     }
+    const chars = Array.from(meta.name || '');
+    const displayName = chars.length >= 5
+      ? chars.slice(0, 2).join('') + chars[chars.length - 1]
+      : meta.name || id;
     const moneyText = meta.money != null && String(meta.money) !== ''
       ? ` ${String(meta.money)}铜`
       : '';
@@ -215,7 +219,7 @@ export function buildShanhetuShopPreviewItems(
     const level = rawLevel >= 1 && rawLevel <= 4 ? rawLevel : 0;
     goods.push({
       id,
-      label: `${meta.name || id}${moneyText}`,
+      label: `${displayName}${moneyText}`,
       title: `${typeLabel}${meta.desc || ''}`,
       level
     });

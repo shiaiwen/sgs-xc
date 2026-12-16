@@ -129,11 +129,11 @@ type OptTargetEvent = Extract<GameEvent, { type: 'opt-target' }>;
 type SpellOptRepEvent = Extract<GameEvent, { type: 'spell-opt-rep' }>;
 
 const DRAW_PILE_ZONE = 1;
-const HAND_ZONE = 5;
+const EQUIP_ZONE = 6;
 /** 宴戏只看牌堆顶前两张；国战看整副牌堆。 */
 const YANXI_DECK_WINDOW = 2;
 const JUDGE_SHOW_ZONE = 8;
-const EQUIP_ZONES = [4, 6];
+const SKILL_ZONE = 4;
 const CHENGXIANG_MOVE_TYPE = 6;
 const YICHENG_EXCHANGE_TYPE = 28;
 /** 吉占 SpellOptRep Type=31：Datas[1] 为亮出的卡号，Datas[3] 为其点数。 */
@@ -334,12 +334,13 @@ export function createSkillAssistStore(
         if (!visible) resetPanelContent(runtime);
         changed = true;
       }
-      for (const id of ['quandao', 'yuqi'] as const) {
+      for (const id of ['quandao', 'yuqi', 'shuangxiong'] as const) {
         const runtime = panels.get(id);
         if (!runtime?.visible) continue;
         const previous = runtime.resultText;
         if (id === 'quandao') refreshQuandao(runtime);
-        else refreshYuqi(runtime);
+        else if (id === 'yuqi') refreshYuqi(runtime);
+        else refreshShuangxiong(runtime);
         if (runtime.resultText !== previous) changed = true;
       }
       if (changed) publish(buildSnapshot());
@@ -479,10 +480,10 @@ export function createSkillAssistStore(
   /** 双雄：本家手牌 + 装备的红黑张数，随明牌变化实时刷新。 */
   function refreshShuangxiong(runtime: PanelRuntime): void {
     const selfSeatId = findSelfSeatId();
-    if (selfSeatId === undefined) return;
-    const cardIds = [HAND_ZONE, ...EQUIP_ZONES]
-      .flatMap((zone) => mingpaiEngine.getZoneCardIds(`${zone}-${selfSeatId}`));
-    runtime.resultText = formatShuangxiong(resolveCards(cardIds));
+    const hand = readSelfHandColors(selfSeatId);
+    if (!hand) return;
+    const equipment = selfSeatId === undefined ? [] : mingpaiEngine.getZoneCardIds(`${EQUIP_ZONE}-${selfSeatId}`);
+    runtime.resultText = formatShuangxiong([...hand, ...resolveCards(equipment)]);
   }
 
   function isChengxiangSpell(spellId: number, scene: GameSceneSeatSource | null): boolean {
@@ -615,29 +616,28 @@ export function createSkillAssistStore(
   }
 
   function refreshYuqi(runtime: PanelRuntime): void {
+    const hand = readSelfHandColors(findSelfSeatId());
+    if (hand) runtime.resultText = formatCaojinyu(hand);
+  }
+
+  function readSelfHandColors(selfSeatId: number | undefined) {
     const liveCards = readSelfHandRawCards(lastScene);
     if (liveCards) {
-      runtime.resultText = formatCaojinyu(liveCards.flatMap((rawCard) => {
+      return liveCards.flatMap((rawCard) => {
         const cardUi = asRecord(rawCard);
         const card = asRecord(cardUi?.Card) ?? asRecord(cardUi?.card) ?? cardUi;
-        if (!card) return [];
+        if (!card) return Number(rawCard) > 0 ? [{ suit: gameCardCatalog.resolve(Number(rawCard)).suit }] : [];
         const cardId = Number(card.cardId ?? card.cardID ?? card.CardId ?? card.CardID ?? card.id ?? card.ID);
         const known = cardId > 0 ? gameCardCatalog.resolve(cardId) : null;
         const redBlack = Number(card.Color ?? card.color);
         return [{
-          suit: known?.suit ?? '',
+          suit: known?.suit || suitFromCardColor({ CardFlower: card.CardFlower ?? card.cardFlower ?? card.Flower ?? card.flower }),
           redBlack: redBlack === 1 || redBlack === 2 ? redBlack : undefined
         }];
-      }));
-      return;
+      });
     }
-    const selfSeatId = findSelfSeatId();
-    if (selfSeatId === undefined) return;
-    runtime.resultText = formatCaojinyu(
-      mingpaiEngine.getHandCardIds(selfSeatId)
-        .filter((cardId) => cardId > 0)
-        .map((cardId) => ({ suit: gameCardCatalog.resolve(cardId).suit }))
-    );
+    if (selfSeatId === undefined) return null;
+    return resolveCards(mingpaiEngine.getHandCardIds(selfSeatId).filter((cardId) => cardId > 0));
   }
 
   function refreshQuandao(runtime: PanelRuntime): void {
@@ -803,11 +803,11 @@ export function createSkillAssistStore(
     if (event.spellId !== 3065) return;
     const runtime = panels.get('zhouxuan');
     if (!runtime?.pinned || !runtime.resultText) return;
-    if (event.toZone === EQUIP_ZONES[0] && event.toZoneParam === 3065) {
+    if (event.toZone === SKILL_ZONE && event.toZoneParam === 3065) {
       runtime.resultText = runtime.resultText
         .replace('后续提示：等待牌移入周旋区', '后续提示：牌已放置，等待后续结算')
         .replace('命中状态：待游戏结算', '命中状态：协议未提供结果');
-    } else if (event.fromZone === EQUIP_ZONES[0] && event.fromZoneParam === 3065) {
+    } else if (event.fromZone === SKILL_ZONE && event.fromZoneParam === 3065) {
       runtime.resultText = runtime.resultText.replace(
         '后续提示：牌已放置，等待后续结算',
         '后续提示：牌已离开周旋区，请查看当前技能结算'

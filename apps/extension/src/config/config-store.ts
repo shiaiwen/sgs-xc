@@ -8,7 +8,7 @@ import {
   type XiaochaoConfig,
   type XiaochaoConfigKey
 } from './config-schema.ts';
-import { currentConfigAccount, type ConfigStorage } from './config-storage.ts';
+import { currentConfigAccount, NO_CONFIG_ACCOUNT, type ConfigStorage } from './config-storage.ts';
 
 /** DOM 自定义事件名；detail 为 ConfigChangeDetail，供非模块订阅方监听。 */
 export const CONFIG_CHANGE_EVENT = 'xc:config-change';
@@ -55,18 +55,26 @@ export function createConfigStore(
   storage: ConfigStorage,
   eventTarget: EventTarget | undefined = typeof window === 'undefined' ? undefined : window
 ): XiaochaoConfigStore {
-  let values = storage.read();
   let accountId = currentConfigAccount();
+  let values = storage.read(accountId);
+  // 还没识别到游戏账号时改的配置先记下来，账号识别后合并到这个账号自己的配置再落盘。
+  const pendingDefaultEdits = new Map<XiaochaoConfigKey, unknown>();
+  let pendingDefaultReset = false;
   const subscribers = new Map<XiaochaoConfigKey, Set<ConfigSubscriber<any>>>();
 
   /** 只对实际变化的键通知订阅者并派发 DOM 事件（批量重置/换账号时用）。 */
-  function publish(previousValues: XiaochaoConfig, nextValues: XiaochaoConfig): void {
+  function publish(
+    previousValues: XiaochaoConfig,
+    nextValues: XiaochaoConfig,
+    source?: 'account'
+  ): void {
     for (const key of Object.keys(CONFIG_SCHEMA) as XiaochaoConfigKey[]) {
       if (isSameValue(previousValues[key], nextValues[key])) continue;
       const detail = {
         key,
         value: nextValues[key],
-        previousValue: previousValues[key]
+        previousValue: previousValues[key],
+        ...(source ? { source } : {})
       } as ConfigChangeDetail;
       subscribers.get(key)?.forEach((subscriber) => subscriber(detail));
       if (eventTarget && typeof CustomEvent !== 'undefined') {
@@ -79,11 +87,39 @@ export function createConfigStore(
     const nextAccount = currentConfigAccount();
     if (nextAccount === accountId) return;
     const previousAccount = accountId;
-    accountId = nextAccount;
-    // 换账号只读新账号自己的配置，前一个账号或登录前的值都不带过去。
+    // 场景切换或接口瞬态读不到账号时会返回 default，不能把已登录账号的配置切回默认值。
+    if (nextAccount === NO_CONFIG_ACCOUNT && previousAccount !== NO_CONFIG_ACCOUNT) return;
     const previousValues = values;
-    values = storage.read();
-    publish(previousValues, values);
+    const movingFromDefault = previousAccount === NO_CONFIG_ACCOUNT;
+    const appliedPendingKeys = movingFromDefault ? [...pendingDefaultEdits.keys()] : [];
+    values = movingFromDefault && pendingDefaultReset
+      ? getDefaultConfig()
+      : storage.read(nextAccount);
+    if (movingFromDefault && pendingDefaultEdits.size > 0) {
+      const nextValues: Record<string, unknown> = { ...values };
+      for (const [key, value] of pendingDefaultEdits) nextValues[key] = value;
+      values = nextValues as unknown as XiaochaoConfig;
+    }
+    const hasPendingDefaultEdits = movingFromDefault && (pendingDefaultEdits.size > 0 || pendingDefaultReset);
+    pendingDefaultEdits.clear();
+    pendingDefaultReset = false;
+    accountId = nextAccount;
+    // 登录前改的项落到这个账号名下，后续云同步按正常改动上传。
+    if (hasPendingDefaultEdits && nextAccount !== NO_CONFIG_ACCOUNT) {
+      storage.write(values, nextAccount);
+    }
+    publish(previousValues, values, 'account');
+    if (nextAccount !== NO_CONFIG_ACCOUNT) {
+      // 登录前改的值可能和新账号存档值相同，publish 不会通知；补发一次让云同步记下改动时间。
+      for (const key of appliedPendingKeys) {
+        if (!isSameValue(previousValues[key], values[key])) continue;
+        const detail = { key, value: values[key], previousValue: previousValues[key] } as ConfigChangeDetail;
+        subscribers.get(key)?.forEach((subscriber) => subscriber(detail));
+        if (eventTarget && typeof CustomEvent !== 'undefined') {
+          eventTarget.dispatchEvent(new CustomEvent(CONFIG_CHANGE_EVENT, { detail }));
+        }
+      }
+    }
     if (eventTarget && typeof CustomEvent !== 'undefined') {
       const detail: ConfigAccountSyncDetail = { previousAccount, account: nextAccount };
       eventTarget.dispatchEvent(new CustomEvent(CONFIG_ACCOUNT_SYNC_EVENT, { detail }));
@@ -101,7 +137,12 @@ export function createConfigStore(
     // 同值短路，避免无意义写盘与事件风暴
     if (isSameValue(previousValue, parsedValue)) return;
     values = { ...values, [key]: parsedValue };
-    storage.write(values);
+    if (accountId === NO_CONFIG_ACCOUNT) {
+      if (isSameValue(parsedValue, CONFIG_SCHEMA[key].defaultValue)) pendingDefaultEdits.delete(key);
+      else pendingDefaultEdits.set(key, parsedValue);
+    } else {
+      storage.write(values, accountId);
+    }
     const detail = { key, value: parsedValue, previousValue } as ConfigChangeDetail<Key>;
     subscribers.get(key)?.forEach((subscriber) => subscriber(detail));
     if (eventTarget && typeof CustomEvent !== 'undefined') {
@@ -122,7 +163,17 @@ export function createConfigStore(
     }
     if (!changed) return;
     values = nextValues as unknown as XiaochaoConfig;
-    storage.write(values);
+    if (accountId === NO_CONFIG_ACCOUNT) {
+      for (const key of Object.keys(changes) as XiaochaoConfigKey[]) {
+        if (!(key in CONFIG_SCHEMA)) continue;
+        const parsedValue = CONFIG_SCHEMA[key].parse(changes[key]);
+        if (parsedValue === undefined) continue;
+        if (isSameValue(parsedValue, CONFIG_SCHEMA[key].defaultValue)) pendingDefaultEdits.delete(key);
+        else pendingDefaultEdits.set(key, parsedValue);
+      }
+    } else {
+      storage.write(values, accountId);
+    }
     publish(previousValues, values);
   }
 
@@ -133,8 +184,14 @@ export function createConfigStore(
   function resetAll(): void {
     const previousValues = values;
     values = getDefaultConfig();
-    storage.clear();
-    storage.write(values);
+    pendingDefaultEdits.clear();
+    pendingDefaultReset = false;
+    if (accountId === NO_CONFIG_ACCOUNT) {
+      pendingDefaultReset = true;
+    } else {
+      storage.clear(accountId);
+      storage.write(values, accountId);
+    }
     publish(previousValues, values);
   }
 

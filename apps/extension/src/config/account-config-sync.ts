@@ -303,6 +303,9 @@ export function startAccountConfigSync(options: AccountConfigSyncOptions): Accou
   let dirtySince: number | undefined;
   let applyingRemote = false;
   let disposed = false;
+  // 本次运行里用户真实改过哪些开关及其时间，按 <账号>::<键> 记。
+  // 新账号/账本没记录时用它当 savedAt，避免刚开的开关被服务器上更旧的关闭值覆盖。
+  const changedSettingAt = new Map<string, number>();
 
   function takeDirtySince(): number {
     const changedAt = dirtySince ?? Date.now();
@@ -326,9 +329,13 @@ export function startAccountConfigSync(options: AccountConfigSyncOptions): Accou
         const key = itemName(section, name);
         const hash = hashValue(value);
         let item = ledger.items[key];
+        const mapKey = section === 'settings' ? `${account}::${name}` : '';
         if (!item || item.hash !== hash) {
-          // 头一回记的项是开始同步以前就有的：没改过的当最早，改过的只比默认值新。
-          const savedAt = item ? changedAt : isDefaultValue(section, name, value) ? 0 : ACCOUNT_CONFIG_UNSYNCED_SAVED_AT;
+          const localChangedAt = mapKey ? changedSettingAt.get(mapKey) : undefined;
+          if (localChangedAt !== undefined) changedSettingAt.delete(mapKey);
+          // 头一回记的项是开始同步以前就有的：没改过的当最早，改过的只比默认值新；
+          // 本次运行里用户刚改的用真实时间，不能被服务器上更旧的关闭值盖掉。
+          const savedAt = localChangedAt ?? (item ? changedAt : isDefaultValue(section, name, value) ? 0 : ACCOUNT_CONFIG_UNSYNCED_SAVED_AT);
           item = { hash, savedAt };
           ledger.items[key] = item;
           ledgerChanged = true;
@@ -336,6 +343,8 @@ export function startAccountConfigSync(options: AccountConfigSyncOptions): Accou
             ledger.unpushed = true;
             ledger.revision += 1;
           }
+        } else if (mapKey) {
+          changedSettingAt.delete(mapKey);
         }
         entries[section][name] = { value, savedAt: item.savedAt };
       }
@@ -471,7 +480,16 @@ export function startAccountConfigSync(options: AccountConfigSyncOptions): Accou
     schedulePush();
   }
 
-  const onConfigChange = () => markDirty();
+  const onConfigChange = (event: Event) => {
+    if (applyingRemote || disposed) return;
+    const detail = (event as CustomEvent<{ key?: string; source?: string }>).detail;
+    const key = detail?.key;
+    // 切账号/载入账号存档也走配置变更事件，不算用户新改动，不能记成刚改。
+    if (key && detail?.source !== 'account') {
+      changedSettingAt.set(`${configStore.account()}::${key}`, Date.now());
+    }
+    markDirty();
+  };
   const stopBackgroundListen = onSkinBackgroundDocumentPatched(() => markDirty());
   const onPageHide = () => {
     if (pushTimer !== undefined) pushCurrent(true);

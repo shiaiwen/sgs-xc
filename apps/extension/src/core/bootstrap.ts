@@ -77,6 +77,7 @@ import {
   setAnniversaryAssistController
 } from '../features/anniversary-assist/anniversary-assist-registry';
 import { installDdzShopAutoExchange } from '../features/ddz-shop/ddz-shop-auto-exchange';
+import { installSilverShopAutoBuy } from '../features/silver-shop/silver-shop-auto-buy';
 import { installBlessRateController } from '../features/bless/bless-rate-controller';
 import { installCancelWuxieController } from '../features/play-assist';
 import { installShanhetuController } from '../features/shanhetu';
@@ -569,6 +570,11 @@ function startXiaochaoCore(
       lifecycle.register(installDdzShopAutoExchange({ cardConfigSource, configStore }));
     } catch (error) {
       console.error('[xiaochao] 商店自动兑换初始化失败，其余功能继续', error);
+    }
+    try {
+      lifecycle.register(installSilverShopAutoBuy({ configStore, gameEvents }));
+    } catch (error) {
+      console.error('[xiaochao] 银两商城自动购买初始化失败，其余功能继续', error);
     }
     try {
       lifecycle.register(installGiftCodeController({ configStore }));

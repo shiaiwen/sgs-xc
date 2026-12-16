@@ -131,6 +131,9 @@ app.on('browser-window-created', (_, win) => {
 log('runtime', {electron:process.versions.electron,appPath:app.getAppPath(),data});
 // 只在开发启动器启用，正式微端不会监听或执行本地开发产物。
 const developmentScript = path.join(root, 'dist', 'electron', 'xiaochao.js');
+/** 降低检查频率并等构建文件稳定后再替换，避免保存代码后页面反复重载卡顿。 */
+const DEV_HOT_RELOAD_POLL_MS = 3000;
+const DEV_HOT_RELOAD_SETTLE_MS = 1500;
 let developmentStamp = '';
 let developmentSource = '';
 const hotReload = createElectronDevHotReload({
@@ -144,9 +147,10 @@ const hotReload = createElectronDevHotReload({
     return developmentSource;
   },
   getContents: () => webContents.getAllWebContents(),
+  settleMs: DEV_HOT_RELOAD_SETTLE_MS,
   report(message) { console.log(`[dev] ${message}`); log('dev-hot-update', message); }
 });
-const hotReloadTimer = setInterval(() => { void hotReload.check(); }, 1000);
+const hotReloadTimer = setInterval(() => { void hotReload.check(); }, DEV_HOT_RELOAD_POLL_MS);
 app.once('will-quit', () => { clearInterval(hotReloadTimer); hotReload.dispose(); });
 void hotReload.check();
 await import('./main.js');

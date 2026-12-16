@@ -30,3 +30,8 @@ export {
   skinFavoritesGridPosition
 } from './skin-favorites-grid.ts';
 export { XIAOCHAO_BACKGROUND_Z_ORDER, DEFAULT_STAGE_HEIGHT, DEFAULT_STAGE_WIDTH } from './stage.ts';
+export {
+  SILVER_SHOP_AUTO_BUY_CONFIG_KEY,
+  SILVER_SHOP_AUTO_BUY_ID_LIMIT,
+  SILVER_SHOP_VIEW_CLASS
+} from './silver-shop.ts';

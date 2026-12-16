@@ -10,6 +10,12 @@ import {
 import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { everyInterval } from '../../runtime/shared-ticker.ts';
+import {
+  drawGameCheckbox,
+  GAME_CHECKBOX_BOX_OFFSET,
+  GAME_CHECKBOX_VISUAL_SIZE,
+  GAME_SHOP_CHECKBOX_PALETTE
+} from '../../ui/game-checkbox.ts';
 
 type RecordLike = Record<string, unknown>;
 
@@ -287,10 +293,17 @@ export function installDdzShopAutoExchange(options: DdzShopAutoExchangeOptions):
       sprite.ToolTip = `自动兑换：${period}兑换至限购上限\n仅对当前账号生效；余额不足时先兑换可负担次数，补足后继续`;
       // 商品卡片为 214×95；目标位置是价格左侧、限购文字上方。
       call(sprite, 'pos', number(item.x) + 88, number(item.y) + 42);
-      const graphics = record(sprite.graphics);
-      call(graphics, 'clear');
-      call(graphics, 'drawRect', 1, 1, 18, 18, checked ? '#6b501b' : '#201e1a', '#e4d5a0', 1);
-      if (checked) call(graphics, 'drawLines', 0, 0, [5, 10, 9, 14, 15, 6], '#ffe3a0', 2);
+      drawGameCheckbox(
+        record(sprite.graphics),
+        checked,
+        {
+          x: GAME_CHECKBOX_BOX_OFFSET,
+          y: GAME_CHECKBOX_BOX_OFFSET,
+          width: GAME_CHECKBOX_VISUAL_SIZE,
+          height: GAME_CHECKBOX_VISUAL_SIZE
+        },
+        GAME_SHOP_CHECKBOX_PALETTE
+      );
     }
   }
 
