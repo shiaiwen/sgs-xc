@@ -19,6 +19,9 @@ export const AUTO_TASK_ENABLED_TOOLTIP = '打开后按下面勾选的项自动�
   + '也会顺带做砍树、敲鼓、活跃任务、月卡、签到、皮肤册、山河行牒奖励等\n'
   + '自动化操作存在账号风险，请自行斟酌';
 
+/** 自动领取入口提示图标的悬浮警告。 */
+export const AUTO_TASK_RECRUIT_WARNING = '超级兵号开启此选项会领取自动打开的招募令，慎用！！！';
+
 /** 配置为 true 表示跳过；设置页勾选表示要领，读写时取反。 */
 export const AUTO_TASK_SKIP_SETTINGS: readonly AutoTaskSkipSetting[] = [
   { key: 'autoTask.skipTavern', label: '酒馆', tooltip: '自动领取酒馆碎片任务，并同步酒馆进度' },
@@ -45,11 +48,6 @@ export const AUTO_TASK_SKIP_SETTINGS: readonly AutoTaskSkipSetting[] = [
     key: 'autoTask.skipFreeTreasureFlip',
     label: '翻翻乐',
     tooltip: '奇珍翻翻乐当天能免费翻的时候自动翻一张，不消耗道具'
-  },
-  {
-    key: 'autoTask.skipHiddenRewards',
-    label: '隐藏奖励',
-    tooltip: '不勾也会领界面上能点的奖励、拥有武将送的经典三国秀，以及当天任务配置里的招募令。勾选后还会领没写进当天配置的隐藏招募令。超级兵号不建议开启。'
   }
 ];
 

@@ -34,7 +34,7 @@ export function resolveOfficialCard(cardId: number, scene = asRecord(locateGameS
   const provider = resolveCardProvider(scene);
   if (!provider || typeof provider.GetInstance !== 'function') return null;
   try {
-    return (provider.GetInstance as Function).call(provider, cardId) ?? null;
+    return provider.GetInstance(cardId) ?? null
   } catch {
     cachedCardProvider = null;
     return null;
@@ -99,7 +99,7 @@ export function createOfficialCardView(
     ui.scaleY = 1;
     if (typeof ui.SetActualSize === 'function') call(ui, 'SetActualSize', OFFICIAL_CARD_BASE_WIDTH, OFFICIAL_CARD_BASE_HEIGHT);
     call(ui, 'pos', 0, 0);
-    (ui.Draw as Function).call(ui, drawHost);
+    ui.Draw(drawHost)
     renderDetachedCardLabels(ui, labels);
     return { ui, owner: container, cardId, holder, pooled };
   } catch {
@@ -320,7 +320,12 @@ function createDetachedCardUi(
   nativeCard: unknown
 ): UnknownRecord | null {
   const displayed = collectDisplayedCardUis(scene);
-  const created = asRecord((container.createNormalCardUi as Function).call(container, nativeCard));
+  const created = asRecord(
+    (container.createNormalCardUi as (card: unknown) => unknown).call(
+      container,
+      nativeCard,
+    ),
+  )
   if (!created || typeof created.Draw !== 'function') return null;
   // 取到的是手上正在显示的那张时不动它，弃牌少画一张，也不把手牌擦空。
   if (displayed.has(created)) return null;

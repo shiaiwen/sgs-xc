@@ -1,0 +1,155 @@
+html,
+body,
+#wbContainer,
+#wb {
+  background-color: #000000;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  font-family: 'Microsoft YaHei', sans-serif;
+}
+#wbContainer {
+  position: absolute;
+  inset: 30px 0 0;
+}
+#wb {
+  width: 100%;
+  height: 100%;
+}
+
+sgs-title-bar {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 30px;
+  color: #e7cf9d;
+  background:
+    radial-gradient(ellipse 310px 60px at 50% 110%, #8261392e, transparent),
+    linear-gradient(#1d1e20, #121314);
+  box-shadow:
+    inset 0 -1px #090a0b,
+    inset 0 -2px #ffffff0d;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+sgs-icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+sgs-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+sgs-title-bar .shell-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(45%, 540px);
+  pointer-events: none;
+}
+.shell-title::before,
+.shell-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #89724b);
+}
+.shell-title sgs-icon {
+  width: 44px;
+  height: 16px;
+  color: #ac8d57;
+}
+.shell-title svg {
+  stroke-width: 1.35;
+}
+.shell-title::after,
+.shell-title sgs-icon:last-child {
+  transform: scaleX(-1);
+}
+#WDVerSion {
+  margin: 0 10px;
+  padding-left: 3px;
+  font:
+    20px/1 STXingkai,
+    KaiTi,
+    STKaiti,
+    serif;
+  letter-spacing: 3px;
+  color: #f5ddab;
+  text-shadow: 0 1px 2px #000;
+}
+sgs-title-bar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+sgs-title-bar button:focus-visible {
+  outline: 1px solid #ffdb8c;
+  outline-offset: -2px;
+}
+#setting {
+  gap: 6px;
+  padding: 0 12px;
+  font:
+    13px/1 'Microsoft YaHei',
+    sans-serif;
+}
+#setting sgs-icon[name='switch'] {
+  width: 18px;
+  height: 18px;
+  color: #f1c578;
+}
+#setting sgs-icon[name='down'] {
+  width: 12px;
+  height: 12px;
+  color: #bfa67b;
+}
+#setting:hover {
+  color: #fff2c8;
+  background: linear-gradient(#c59c5710, #c59c5730);
+  box-shadow: inset 0 -2px #cda15c;
+}
+.window-controls {
+  display: flex;
+  color: #a7a6a2;
+}
+.window-controls button {
+  width: 34px;
+}
+.window-controls button:hover {
+  background: #ffffff1a;
+  color: white;
+}
+#close:hover {
+  background: #b13431;
+}
+sgs-title-bar button:active {
+  filter: brightness(0.78);
+}
+@media (max-width: 510px) {
+  .shell-title sgs-icon,
+  .shell-title::before,
+  .shell-title::after {
+    display: none;
+  }
+}
+@media (max-width: 320px) {
+  sgs-title-bar .shell-title {
+    display: none;
+  }
+}

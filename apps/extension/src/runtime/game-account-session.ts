@@ -125,17 +125,26 @@ export function readUserDataSelf(
   locator?: LayaObjectLocator
 ): UnknownRecord | null {
   try {
-    const direct = readUserDataClassSelf(globalObject);
-    if (direct) return direct;
-  } catch {}
+    const direct = readUserDataClassSelf(globalObject)
+    if (direct) return direct
+  } catch {
+    /* 继续尝试其他玩家信息来源。 */
+  }
   try {
-    const fromListeners = readUserDataSelfFromListeners(globalObject);
-    if (fromListeners) return fromListeners;
-  } catch {}
+    const fromListeners = readUserDataSelfFromListeners(globalObject)
+    if (fromListeners) return fromListeners
+  } catch {
+    /* 继续尝试其他玩家信息来源。 */
+  }
   try {
-    const room = readRoomSelf(globalObject, locator ?? createLayaObjectLocator(globalObject));
-    if (room) return room;
-  } catch {}
+    const room = readRoomSelf(
+      globalObject,
+      locator ?? createLayaObjectLocator(globalObject),
+    )
+    if (room) return room
+  } catch {
+    /* 继续尝试其他玩家信息来源。 */
+  }
   if (!options.allowBirthdayWishProbe) return null;
   const classUtils = globalObject.Laya?.ClassUtils as {
     getInstance?: (name: string, args?: unknown) => UnknownRecord | null;

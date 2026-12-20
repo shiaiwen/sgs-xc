@@ -44,7 +44,14 @@ fs.writeFileSync(logPath, '');
 /** 追加 JSON 行到 runtime.log；URL 只保留 origin+pathname。 */
 function log(event, detail) {
   fs.appendFileSync(logPath, JSON.stringify({ time: new Date().toISOString(), event, detail }, (key, value) => {
-    if (typeof value === 'string' && /^https?:\/\//.test(value)) { try { const u = new URL(value); return u.origin + u.pathname; } catch {} }
+    if (typeof value === 'string' && /^https?:\/\//.test(value)) {
+      try {
+        const u = new URL(value)
+        return u.origin + u.pathname
+      } catch {
+        /* 调试探针失败不影响微端运行。 */
+      }
+    }
     return value;
   }) + '\n');
 }
@@ -58,29 +65,77 @@ app.on('web-contents-created', (_, contents) => {
     const monitor = setInterval(async () => {
       if (contents.isDestroyed()) { clearInterval(monitor); return; }
       try {
-        const state = await contents.executeJavaScript(`(()=>{const bridge=window.__XIAOCHAO_ENGINEERING__;const deck=bridge?.getDeckRecordState?.();const sampleId=deck?.currentTurnDiscardCardIds?.[0]||deck?.discardCardIds?.[0]||0;const sample=sampleId?bridge?.resolveGameCard?.(sampleId):null;const deckSection=document.querySelector('.xc-deck-record');const emptySlots=[...document.querySelectorAll('.xc-deck-record__cards')].map(node=>({width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height,display:getComputedStyle(node).display}));return {path:location.pathname,bridge:typeof window.electron,injected:!!window.__XIAOCHAO_MICROCLIENT_INJECTED__,startup:window.__XIAOCHAO_STARTUP__||null,modules:window.SGSMODULE?.length||0,panel:!!document.getElementById('createIframe'),canvas:document.querySelectorAll('canvas').length,messageQueue:Array.isArray(window.VIiR0YfvE4s)?window.VIiR0YfvE4s.length:null,cardDictionary:Object.keys(window.__XIAOCHAO_OFFICIAL_CARD_DICTIONARY__||{}).length,cardSample:sample?{id:sample.cardId,name:sample.name,suit:sample.suit,rank:sample.rank,artworkLength:sample.artworkUrl?.length||0}:null,deckSection:deckSection?{width:deckSection.getBoundingClientRect().width,height:deckSection.getBoundingClientRect().height,display:getComputedStyle(deckSection).display}:null,emptySlots,deck:deck?{movements:deck.movements?.length||0,discard:deck.discardCardIds?.length||0,currentTurnDiscard:deck.currentTurnDiscardCardIds?.length||0,deckTop:deck.deckTopCardIds?.length||0,deckBottom:deck.deckBottomCardIds?.length||0}:null}})()`);
-        const encoded = JSON.stringify(state);
-        if (encoded !== lastStatus) { lastStatus = encoded; log('game-health', state); fs.writeFileSync(path.join(data, 'game-health.json'),JSON.stringify(state,null,2)); fs.writeFileSync(path.join(data,'webview-live.png'),(await contents.capturePage()).toPNG()); }
-      } catch {}
+        const state = await contents.executeJavaScript(
+          `(()=>{const bridge=window.__XIAOCHAO_ENGINEERING__;const deck=bridge?.getDeckRecordState?.();const sampleId=deck?.currentTurnDiscardCardIds?.[0]||deck?.discardCardIds?.[0]||0;const sample=sampleId?bridge?.resolveGameCard?.(sampleId):null;const deckSection=document.querySelector('.xc-deck-record');const emptySlots=[...document.querySelectorAll('.xc-deck-record__cards')].map(node=>({width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height,display:getComputedStyle(node).display}));return {path:location.pathname,bridge:typeof window.electron,injected:!!window.__XIAOCHAO_MICROCLIENT_INJECTED__,startup:window.__XIAOCHAO_STARTUP__||null,modules:window.SGSMODULE?.length||0,panel:!!document.getElementById('createIframe'),canvas:document.querySelectorAll('canvas').length,messageQueue:Array.isArray(window.VIiR0YfvE4s)?window.VIiR0YfvE4s.length:null,cardDictionary:Object.keys(window.__XIAOCHAO_OFFICIAL_CARD_DICTIONARY__||{}).length,cardSample:sample?{id:sample.cardId,name:sample.name,suit:sample.suit,rank:sample.rank,artworkLength:sample.artworkUrl?.length||0}:null,deckSection:deckSection?{width:deckSection.getBoundingClientRect().width,height:deckSection.getBoundingClientRect().height,display:getComputedStyle(deckSection).display}:null,emptySlots,deck:deck?{movements:deck.movements?.length||0,discard:deck.discardCardIds?.length||0,currentTurnDiscard:deck.currentTurnDiscardCardIds?.length||0,deckTop:deck.deckTopCardIds?.length||0,deckBottom:deck.deckBottomCardIds?.length||0}:null}})()`,
+        )
+        const encoded = JSON.stringify(state)
+        if (encoded !== lastStatus) {
+          lastStatus = encoded
+          log('game-health', state)
+          fs.writeFileSync(
+            path.join(data, 'game-health.json'),
+            JSON.stringify(state, null, 2),
+          )
+          fs.writeFileSync(
+            path.join(data, 'webview-live.png'),
+            (await contents.capturePage()).toPNG(),
+          )
+        }
+      } catch {
+        /* 调试探针失败不影响微端运行。 */
+      }
     },5000);
     const tracePath = path.join(data, 'mingpai-trace.log');
     const traceMonitor = setInterval(async () => {
       if (contents.isDestroyed()) { clearInterval(traceMonitor); return; }
       try {
         // 取走即清空，座位快照去重也放在页面内，多个监控实例或页面刷新都不会重复写。
-        const result = await contents.executeJavaScript(`(()=>{const bridge=window.__XIAOCHAO_ENGINEERING__;const buffer=window.__XIAOCHAO_MINGPAI_TRACE__||[];const label=id=>{if(!(id>0))return String(id);const c=bridge?.resolveGameCard?.(id);return c?.name?(c.name+(c.suitGlyph||'')+(c.rank||'')+'#'+id):('#'+id);};const withNames=d=>{const o={...d};for(const k of ['cardIds','rawIds','resolvedIds'])if(Array.isArray(o[k]))o[k]=o[k].map(label);return o;};const entries=buffer.splice(0).map(e=>({...e,detail:withNames(e.detail)}));const seat=bridge?.getSeatState?.();const digest=JSON.stringify({inGame:!!seat?.inGame,mode:seat?.mode,self:seat?.selfSeatId,controlled:seat?.controlledSeatIds,seats:(seat?.seats||[]).map(s=>({seat:s.seatId,name:s.playerName,self:s.isSelf,known:s.knownCards.map(c=>label(c.cardId)+(c.tags.length?'['+c.tags.join(',')+']':'')),unknown:s.unknownCardCount}))});const changed=digest!==window.__XIAOCHAO_TRACE_SEAT_DIGEST__;window.__XIAOCHAO_TRACE_SEAT_DIGEST__=digest;return {entries,seats:changed?digest:null};})()`);
-        const lines = result.entries.map((entry) => JSON.stringify({ t: new Date(entry.time).toISOString().slice(11, 23), kind: entry.kind, ...entry.detail }));
-        if (result.seats) lines.push(JSON.stringify({ t: new Date().toISOString().slice(11, 23), kind: 'seats', ...JSON.parse(result.seats) }));
-        if (lines.length) fs.appendFileSync(tracePath, lines.join('\n') + '\n');
-      } catch {}
+        const result = await contents.executeJavaScript(
+          `(()=>{const bridge=window.__XIAOCHAO_ENGINEERING__;const buffer=window.__XIAOCHAO_MINGPAI_TRACE__||[];const label=id=>{if(!(id>0))return String(id);const c=bridge?.resolveGameCard?.(id);return c?.name?(c.name+(c.suitGlyph||'')+(c.rank||'')+'#'+id):('#'+id);};const withNames=d=>{const o={...d};for(const k of ['cardIds','rawIds','resolvedIds'])if(Array.isArray(o[k]))o[k]=o[k].map(label);return o;};const entries=buffer.splice(0).map(e=>({...e,detail:withNames(e.detail)}));const seat=bridge?.getSeatState?.();const digest=JSON.stringify({inGame:!!seat?.inGame,mode:seat?.mode,self:seat?.selfSeatId,controlled:seat?.controlledSeatIds,seats:(seat?.seats||[]).map(s=>({seat:s.seatId,name:s.playerName,self:s.isSelf,known:s.knownCards.map(c=>label(c.cardId)+(c.tags.length?'['+c.tags.join(',')+']':'')),unknown:s.unknownCardCount}))});const changed=digest!==window.__XIAOCHAO_TRACE_SEAT_DIGEST__;window.__XIAOCHAO_TRACE_SEAT_DIGEST__=digest;return {entries,seats:changed?digest:null};})()`,
+        )
+        const lines = result.entries.map((entry) =>
+          JSON.stringify({
+            t: new Date(entry.time).toISOString().slice(11, 23),
+            kind: entry.kind,
+            ...entry.detail,
+          }),
+        )
+        if (result.seats)
+          lines.push(
+            JSON.stringify({
+              t: new Date().toISOString().slice(11, 23),
+              kind: 'seats',
+              ...JSON.parse(result.seats),
+            }),
+          )
+        if (lines.length) fs.appendFileSync(tracePath, lines.join('\n') + '\n')
+      } catch {
+        /* 调试探针失败不影响微端运行。 */
+      }
     }, 2000);
     const skinTracePath = path.join(data, 'skin-trace.log');
     const skinTraceMonitor = setInterval(async () => {
       if (contents.isDestroyed()) { clearInterval(skinTraceMonitor); return; }
       try {
-        const entries = await contents.executeJavaScript(`(window.__XIAOCHAO_SKIN_TRACE__||[]).splice(0)`);
-        if (entries.length) fs.appendFileSync(skinTracePath, entries.map((entry) => JSON.stringify({ t: new Date(entry.time).toISOString().slice(11, 23), kind: entry.kind, ...entry.detail })).join('\n') + '\n');
-      } catch {}
+        const entries = await contents.executeJavaScript(
+          `(window.__XIAOCHAO_SKIN_TRACE__||[]).splice(0)`,
+        )
+        if (entries.length)
+          fs.appendFileSync(
+            skinTracePath,
+            entries
+              .map((entry) =>
+                JSON.stringify({
+                  t: new Date(entry.time).toISOString().slice(11, 23),
+                  kind: entry.kind,
+                  ...entry.detail,
+                }),
+              )
+              .join('\n') + '\n',
+          )
+      } catch {
+        /* 调试探针失败不影响微端运行。 */
+      }
     }, 2000);
     // 修改 .dev-data/probe.js 即在游戏页执行一次，结果写入 probe-result.json 与 probe.png。
     const probePath = path.join(data, 'probe.js');
@@ -93,7 +148,14 @@ app.on('web-contents-created', (_, contents) => {
       let result;
       try { result = await contents.executeJavaScript(source); } catch (error) { result = { probeError: String(error?.stack || error) }; }
       try { fs.writeFileSync(path.join(data, 'probe-result.json'), JSON.stringify(result, null, 2)); } catch (error) { fs.writeFileSync(path.join(data, 'probe-result.json'), JSON.stringify({ serializeError: String(error) })); }
-      try { fs.writeFileSync(path.join(data, 'probe.png'), (await contents.capturePage()).toPNG()); } catch {}
+      try {
+        fs.writeFileSync(
+          path.join(data, 'probe.png'),
+          (await contents.capturePage()).toPNG(),
+        )
+      } catch {
+        /* 调试探针失败不影响微端运行。 */
+      }
     }, 1000);
     contents.once('destroyed',()=>{ clearInterval(monitor); clearInterval(traceMonitor); clearInterval(skinTraceMonitor); clearInterval(probeMonitor); });
   }

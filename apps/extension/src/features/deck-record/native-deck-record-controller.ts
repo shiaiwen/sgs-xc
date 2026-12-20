@@ -639,7 +639,7 @@ function toGlobalPoint(node: UnknownRecord | null, x: number, y: number): { x: n
     const point = typeof Point === 'function'
       ? new (Point as unknown as new (x: number, y: number) => object)(x, y)
       : { x, y };
-    const global = (node.localToGlobal as Function).call(node, point, false);
+    const global = node.localToGlobal(point, false)
     const record = asRecord(global);
     if (!record) return null;
     return { x: Number(record.x || 0), y: Number(record.y || 0) };

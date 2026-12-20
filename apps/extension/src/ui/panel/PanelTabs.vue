@@ -1,6 +1,6 @@
 <script setup>
 /**
- * 主面板一级 Tab：常规 / 其他。
+ * 主面板一级 Tab：明牌 / 设置 / 其他。
  * “其他”页在有版本更新时可显示高亮（othersHasUpdate）。
  */
 import { XIAOCHAO_PANEL_TABS } from './panel-model';
@@ -44,10 +44,10 @@ function handleKeydown(event) {
     <div class="xiaochao-panel__tab-group" role="tablist" aria-label="小抄功能分类">
     <button
       v-for="tab in XIAOCHAO_PANEL_TABS"
+      :id="`xiaochao-main-tab-${tab.id}`"
       :key="tab.id"
       type="button"
       role="tab"
-      :id="`xiaochao-main-tab-${tab.id}`"
       :aria-controls="`xiaochao-main-panel-${tab.id}`"
       :tabindex="tab.id === activeTabId ? 0 : -1"
       class="xc-main-tab"

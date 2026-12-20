@@ -7,6 +7,8 @@ import {
   subscribeAnniversaryAssistController,
 } from '../../features/anniversary-assist/anniversary-assist-registry';
 import type { AnniversaryAssistUiStatus } from '../../features/anniversary-assist/anniversary-assist-types';
+import CheckIcon from '../icons/CheckIcon.vue';
+import RefreshIcon from '../icons/RefreshIcon.vue';
 
 const isExpanded = ref(false);
 const enabled = ref(false);
@@ -178,19 +180,15 @@ async function refresh(event: Event): Promise<void> {
           :title="!enabled ? '请先开启互助' : statusTooltip"
           @click="refresh"
         >
-          <svg
+          <CheckIcon
+            v-if="!busy && refreshFeedback === 'success'"
+            class="xiaochao-anniversary-assist-entry__refresh-icon"
+          />
+          <RefreshIcon
+            v-else
             class="xiaochao-anniversary-assist-entry__refresh-icon"
             :class="{ 'is-spinning': busy }"
-            width="12" height="12" viewBox="0 0 16 16" fill="none"
-            stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path v-if="!busy && refreshFeedback === 'success'" d="m3 8 3.2 3.2L13 4.5" />
-            <template v-else>
-              <path d="M12.7 6A5 5 0 1 0 13 9" />
-              <path d="M12.7 2.5V6H9.2" />
-            </template>
-          </svg>
+          />
           <span>{{ refreshLabel }}</span>
         </button>
         <p

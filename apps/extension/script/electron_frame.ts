@@ -33,12 +33,14 @@ declare const window: Window & {
 }
 
 const { ipcRenderer } = electron
-const nativeRemote = (electron as typeof electron & {
-  remote?: {
-    getGlobal(name: string): unknown
-    app: { getPath(name: string): string }
+const nativeRemote = (
+  electron as typeof electron & {
+    remote?: {
+      getGlobal(name: string): unknown
+      app: { getPath(name: string): string }
+    }
   }
-}).remote
+).remote
 /** remote.getGlobal 不可用时的包配置缓存（version、LoginURL 等）。 */
 const runtimeGlobalFallback: Record<string, unknown> = {}
 /** app.getPath 结果缓存，避免反复 IPC。 */
@@ -74,11 +76,14 @@ function bindReportWindowMessages() {
     const success = await openReportWindow(String(url || ''))
     const targetOrigin = origin && origin !== 'null' ? origin : '*'
     try {
-      (source as Window | null)?.postMessage({
-        type: 'xiaochao-open-report-window-result',
-        requestId,
-        success,
-      }, targetOrigin)
+      ;(source as Window | null)?.postMessage(
+        {
+          type: 'xiaochao-open-report-window-result',
+          requestId,
+          success,
+        },
+        targetOrigin,
+      )
     } catch (error) {
       console.error('返回小抄原生报告窗口结果失败：', error)
     }
@@ -120,27 +125,32 @@ function fetchRuntimeGlobal(name: string) {
   return runtimeGlobalFallback[name]
 }
 
-/** 读取 app.getPath(name)；无 remote 时走 get-app-path-sync。 */
+/**
+ * 读取 app.getPath(name)；无 remote 时走 get-app-path-sync。
+ * userData 在两者都失败时回退到 %APPDATA%/SGSOL（与官方微端默认目录对齐），结果统一缓存。
+ */
 function fetchAppPath(name: string) {
   if (hasOwn(appPathCache, name)) return appPathCache[name]
+  let value = ''
   try {
     if (
       nativeRemote &&
       nativeRemote.app &&
       typeof nativeRemote.app.getPath === 'function'
     ) {
-      appPathCache[name] = nativeRemote.app.getPath(name)
-      return appPathCache[name]
-    }
-    if (ipcRenderer && typeof ipcRenderer.sendSync === 'function') {
-      appPathCache[name] = ipcRenderer.sendSync('get-app-path-sync', name)
-      return appPathCache[name]
+      value = nativeRemote.app.getPath(name)
+    } else if (ipcRenderer && typeof ipcRenderer.sendSync === 'function') {
+      value = ipcRenderer.sendSync('get-app-path-sync', name)
     }
   } catch (error) {
     console.warn('get app path failed:', name, error)
   }
-  appPathCache[name] = ''
-  return ''
+  if (typeof value !== 'string' || !value) {
+    const appData = process.env.APPDATA
+    value = name === 'userData' && appData ? join(appData, 'SGSOL') : ''
+  }
+  appPathCache[name] = value
+  return value
 }
 
 /** 仿旧版 electron.remote 的薄封装，供下方 init / 读脚本路径使用。 */
@@ -152,7 +162,6 @@ const remote = {
 }
 window.ChannelId = ''
 window.PackageId = ''
-
 
 /** 仅缓存运行时需要的包配置，字段名与 remote.getGlobal 保持一致。 */
 function applyPackageSnapshotCompat(pkg: Record<string, unknown>) {
@@ -252,8 +261,6 @@ ipcRenderer.on('enter-full-screen', (e, msg) => {
   }
 })
 
-ipcRenderer.on('resize', (e, msg) => {})
-
 /** 读 remote 全局，失败或 undefined 时用调用方给的 fallback。 */
 function getRemoteGlobalCompat(name: string, fallbackValue: unknown) {
   try {
@@ -267,28 +274,9 @@ function getRemoteGlobalCompat(name: string, fallbackValue: unknown) {
   return fallbackValue
 }
 
-/**
- * 读应用路径；userData 在 IPC/remote 都失败时回退到 %APPDATA%/SGSOL
- *（与官方微端默认目录对齐）。
- */
+/** 读应用路径（复用 fetchAppPath 的 remote/IPC 降级、缓存与 userData 兜底）。 */
 function getAppPathCompat(name: string) {
-  try {
-    if (remote && remote.app && typeof remote.app.getPath === 'function') {
-      const value = remote.app.getPath(name)
-      if (value) return value
-    }
-  } catch (error) {
-    console.warn('get app path failed:', name, error)
-  }
-  if (name === 'userData') {
-    try {
-      const appData = process.env.APPDATA || ''
-      if (appData) return join(appData, 'SGSOL')
-    } catch (error) {
-      console.warn('fallback userData path failed:', error)
-    }
-  }
-  return ''
+  return fetchAppPath(name)
 }
 
 /** ipcRenderer.invoke 的容错封装，通道不存在时返回 null。 */
@@ -313,7 +301,9 @@ function readLocalScriptFromDisk() {
     const candidates = [
       getRemoteGlobalCompat('scriptPath', ''),
       userData ? join(userData, '三国杀打小抄.js') : '',
-    ].filter((path): path is string => typeof path === 'string' && path.length > 0)
+    ].filter(
+      (path): path is string => typeof path === 'string' && path.length > 0,
+    )
 
     for (const filePath of candidates) {
       if (existsSync(filePath)) {
@@ -456,55 +446,17 @@ function installReportWindowPageBridge(webview: GameWebview) {
  * 焦点回交、dom-ready 时注入小抄脚本。
  */
 function initElectronFrame() {
-  const max = document.getElementById('max')
-  if (max) {
-    max.addEventListener('click', () => {
-      //发送最大化命令
-      ipcRenderer.send('window-max')
-      //最大化图形切换
-      if (max.getAttribute('name') == 'max') {
-        max.setAttribute('name', 'min')
-      } else {
-        max.setAttribute('name', 'max')
-      }
-      if (max.getAttribute('name') == 'max') {
-        max.setAttribute('src', 'res/button_05.png')
-      } else {
-        max.setAttribute('src', 'res/button_01.png')
-      }
-    })
-
-    max.addEventListener('mousemove', () => {
-      //最大化图形切换
-      if (max.getAttribute('name') == 'max') {
-        max.setAttribute('src', 'res/button_06.png')
-      } else {
-        max.setAttribute('src', 'res/button_02.png')
-      }
-    })
-    max.addEventListener('mouseout', () => {
-      if (max.getAttribute('name') == 'max') {
-        max.setAttribute('src', 'res/button_05.png')
-      } else {
-        max.setAttribute('src', 'res/button_01.png')
-      }
+  for (const id of ['min', 'max', 'close']) {
+    document.getElementById(id)?.addEventListener('click', () => {
+      ipcRenderer.send(`window-${id}`)
     })
   }
 
-  var min = document.getElementById('min')
-  if (min) {
-    min.addEventListener('click', () => {
-      //发送最小化命令
-      ipcRenderer.send('window-min')
-    })
-  }
+  // 双击标题栏也会切换窗口状态，以主进程通知为准。
+  ipcRenderer.on('window-maximized', (_event, maximized) => {
+    document.getElementById('topDiv')?.toggleAttribute('maximized', maximized)
+  })
 
-  var close = document.getElementById('close')
-  if (close) {
-    close.addEventListener('click', () => {
-      ipcRenderer.send('window-close')
-    })
-  }
   const feed = document.getElementById('eFeed')
   if (feed) feed.addEventListener('click', () => ipcRenderer.send('e-feed'))
   const office = document.getElementById('eOffice')
@@ -527,13 +479,8 @@ function initElectronFrame() {
       ipcRenderer.send('e-search', input ? input.value : '三国杀OL')
     })
   }
-  let setting =
-    document.getElementById('icon') ||
-    document.getElementById('setting') ||
-    document.getElementById('WDVerSion') ||
-    document.querySelector<HTMLImageElement>('#topDiv img')
+  const setting = document.getElementById('setting')
   if (setting) {
-    setting.style.setProperty('-webkit-app-region', 'no-drag')
     setting.addEventListener('click', () => {
       ipcRenderer.send('show-context-menu')
     })
@@ -546,8 +493,8 @@ function initElectronFrame() {
   const webview = document.querySelector<GameWebview>('#wb')
   if (!webview) return
 
-  var loginURL = getRemoteGlobalCompat('LoginURL', [])
-  var loginForm = Number(getRemoteGlobalCompat('PackageId', 1)) || 1
+  const loginURL = getRemoteGlobalCompat('LoginURL', [])
+  const loginForm = Number(getRemoteGlobalCompat('PackageId', 1)) || 1
 
   if (getRemoteGlobalCompat('IsTest', false)) {
     if (loginForm == 1 || loginForm == 2) {
@@ -566,8 +513,24 @@ function initElectronFrame() {
       webview.src = src
     }
   }
-  //webview.src = 'http://10.225.11.80:8080'
-  // 主进程 rendererMsg 分发表：大区切换、执行 JS、改游戏最小宽高
+  // 游戏页面切换时保留最后一次选择，等新页面就绪再同步。
+  let resolution = ''
+  const syncResolution = () => {
+    if (!resolution || !developmentWebviewReady) return
+    const [width, height] = resolution.split('*').map(Number)
+    webview
+      .executeJavaScript(
+        `(() => {
+          const context = window.SystemContext
+          if (!context) return
+          context.GAME_MIN_WIDTH = ${width}
+          context.GAME_MIN_HEIGHT = ${height}
+          window.dispatchEvent(new Event('resize'))
+        })()`,
+      )
+      .catch((error) => console.warn('同步游戏分辨率失败', error))
+  }
+
   const msgList: typeof window.msgList = {
     /** 按 PackageId 切登录大区；webview 已就绪用 loadURL，否则改 src。 */
     channel(packageId) {
@@ -598,19 +561,9 @@ function initElectronFrame() {
       }
     },
     changeSize(wh) {
-      if (typeof wh !== 'string') return
-      const [width, height] = wh.split('*')
-      if (!width || !height) return
-      webview
-        .executeJavaScript(
-          `if(window.SystemContext){
-                    window.SystemContext.GAME_MIN_WIDTH = ${jsonLiteralForExecuteJavaScript(width)}
-                    window.SystemContext.GAME_MIN_HEIGHT = ${jsonLiteralForExecuteJavaScript(height)}
-                  }`,
-        )
-        .then(() => {
-          ipcRenderer.send('setBounds')
-        })
+      if (typeof wh !== 'string' || !/^[1-9]\d*\*[1-9]\d*$/.test(wh)) return
+      resolution = wh
+      syncResolution()
     },
   }
 
@@ -631,7 +584,10 @@ function initElectronFrame() {
         }
       }
       if (developmentWebviewReady) openTools()
-      else (webview as EventTarget).addEventListener('dom-ready', openTools, { once: true })
+      else
+        (webview as EventTarget).addEventListener('dom-ready', openTools, {
+          once: true,
+        })
     })
   }
   if (!webview.__xcFocusWebviewBound) {
@@ -644,6 +600,7 @@ function initElectronFrame() {
   }
   webview.addEventListener('dom-ready', function () {
     developmentWebviewReady = true
+    syncResolution()
     installReportWindowPageBridge(webview)
     loadScript(webview)
   })

@@ -435,6 +435,11 @@ export default defineConfig({
     ),
     __XIAOCHAO_BUILD_STAMP__: JSON.stringify(`${xiaochaoVersion}-panel-gate`)
   },
+  resolve: {
+    alias: {
+      '@': resolve(import.meta.dirname, 'src')
+    }
+  },
   server: {
     host: '127.0.0.1',
     port: devPort,

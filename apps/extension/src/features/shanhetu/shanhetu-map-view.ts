@@ -20,7 +20,7 @@ function asRecord(value: unknown): UnknownRecord | null {
 function call(target: UnknownRecord | null | undefined, method: string, ...args: unknown[]): unknown {
   const fn = target?.[method];
   if (typeof fn !== 'function') return undefined;
-  return (fn as Function).apply(target, args);
+  return fn.apply(target, args)
 }
 
 function layaClass(name: string): (new () => object) | null {

@@ -20,7 +20,7 @@ const UNSUPPORTED_UPDATE: StagedUpdateReport = {
 export function createElectronPlatform(): PlatformAdapter {
   /** 每个线上版本只请主进程立刻检查一次，之后只读进度，免得下载失败时反复重下。 */
   const checkRequestedVersions = new Set<string>();
-  /** 旧版微端和开发壳没有这条通道，问过一次就不再问，免得主进程每次都报错。 */
+  /** 旧版微端可能没有这条通道，问过一次就不再问，免得主进程每次都报错。 */
   let statusChannelMissing = false;
 
   async function stageUpdate(request: UpdatePackageRequest): Promise<StagedUpdateReport> {

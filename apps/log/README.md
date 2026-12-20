@@ -96,4 +96,17 @@ date: "2026-10-28"
   历史包保留在远端 `dist/downloads`；新电脑没有旧包也能部署。新包上传前后校验哈希，索引最后更新。
 - 从空服务器恢复时须先从备份还原索引中的安装包；Git 只有元数据，不代替二进制备份。
 
-归档测试：`npm run test:archive -w apps/log`。
+## 历史油猴脚本归档（从下一版本开始）
+
+正式发布时除微端安装包外，还会归档带版本号的油猴脚本，日志站对应版本显示下载入口、大小与 SHA-256。
+脚本头部 `@version` 必须与发布清单一致，不回填更早版本。
+
+- 脚本：`apps/log/public/downloads/sgs-xc-<版本>.user.js`（Git 忽略，不提交大文件）。
+- 索引：`apps/log/content/userscripts.json`（版本、文件名、字节数、SHA-256、发布时间，随代码提交）。
+- 线上脚本与索引：`https://log.95chong.cn/downloads/sgs-xc-<版本>.user.js`、`/downloads/userscripts.json`。
+- 服务器最多保留最新 10 个脚本版本。部署时先合并本机与远端索引并校验保留版本的远端文件哈希，再上传缺失脚本、更新索引，最后删除超出 10 个的旧 `.user.js` 文件。
+  只清理脚本归档，不动微端安装包和其他下载文件；清理失败只告警，不影响新版本下载。
+- `npm run release` 在归档安装包时一并校验并归档油猴脚本。
+- 从空服务器恢复时同样需要先从备份还原脚本文件；Git 只有索引元数据。
+
+归档测试（安装包与脚本）：`npm run test:archive -w apps/log`。

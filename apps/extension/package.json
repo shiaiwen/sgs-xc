@@ -1,6 +1,6 @@
 {
   "name": "SGSOL",
-  "version": "1.0.95",
+  "version": "1.0.96",
   "packageId": 1,
   "IsTest": false,
   "IsDebug": true,
@@ -66,6 +66,7 @@
     "dev:userscript:simple": "node tools/dev-userscript-bundle.js",
     "dev:ui": "vite --config vite.ui.config.ts",
     "typecheck": "node -e \"console.log('TypeScript checking is temporarily disabled.')\"",
+    "lint": "eslint .",
     "refresh:reference": "node ../../.reference/tools/refresh-reference-reverse.js"
   },
   "dependencies": {
@@ -78,6 +79,9 @@
     "@vue/typescript-plugin": "^3.3.13",
     "electron": "^44.3.0",
     "esbuild": "^0.28.2",
+    "eslint": "^9.39.4",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-vue": "^10.13.0",
     "javascript-obfuscator": "4.1.1",
     "terser": "^5.51.2",
     "typescript": "^7.0.2",

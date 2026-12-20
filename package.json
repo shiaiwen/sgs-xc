@@ -16,6 +16,7 @@
     "build": "npm run build -w apps/extension",
     "build:log": "npm run build -w apps/log",
     "test": "npm run test -w apps/extension --if-present",
+    "lint": "npm run lint --workspaces --if-present",
     "pack": "npm run pack -w apps/extension",
     "release": "node tools/release.js",
     "deploy:portal": "npm run deploy -w apps/portal",

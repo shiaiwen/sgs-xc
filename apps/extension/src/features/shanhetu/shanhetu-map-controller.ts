@@ -160,7 +160,7 @@ export function installShanhetuMapController(
 
   function invokeNode(node: UnknownRecord | null, method: string, ...args: unknown[]): unknown {
     const fn = node?.[method];
-    return typeof fn === 'function' ? (fn as Function).apply(node, args) : undefined;
+    return typeof fn === 'function' ? fn.apply(node, args) : undefined
   }
 
   function displayChildren(node: UnknownRecord | null): UnknownRecord[] {

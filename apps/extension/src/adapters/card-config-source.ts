@@ -37,6 +37,7 @@ declare global {
 
 export interface CardConfigSource {
   getCard(cardId: number): UnknownRecord | null
+  onCardsReady(listener: () => void): () => void
   /** 按技能名查技能 ID（来自 cha_spell.sgs），配置未就绪时返回空数组。 */
   findSpellIdsByName(name: string): number[]
   /** 自动任务用的任务 id、武将灯系列与物品名；配置未就绪时返回 null。 */
@@ -100,6 +101,7 @@ export function installCardConfigSource(
   let spellIdsByName = new Map<string, number[]>()
   let autoTaskData: AutoTaskConfigData | null = null
   const taskListeners = new Set<() => void>()
+  const cardListeners = new Set<() => void>()
   const notifyTasks = () => {
     for (const listener of taskListeners) listener()
   }
@@ -157,6 +159,7 @@ export function installCardConfigSource(
         generalNames = result.generalNames
         notifyTasks()
         globalObject.__XIAOCHAO_OFFICIAL_CARD_DICTIONARY__ = result.cards
+        for (const listener of cardListeners) listener()
         globalObject.__XIAOCHAO_SPELL_NAMES_BY_ID__ = result.spellNamesById
         globalObject.clearInterval(timer)
       })
@@ -175,6 +178,10 @@ export function installCardConfigSource(
   return {
     getCard(cardId) {
       return dictionary?.[cardId] ?? null
+    },
+    onCardsReady(listener) {
+      cardListeners.add(listener)
+      return () => cardListeners.delete(listener)
     },
     findSpellIdsByName(name) {
       return [...(spellIdsByName.get(name) ?? [])]
@@ -216,6 +223,7 @@ export function installCardConfigSource(
     dispose() {
       disposed = true
       taskListeners.clear()
+      cardListeners.clear()
       globalObject.clearInterval(timer)
     },
   }

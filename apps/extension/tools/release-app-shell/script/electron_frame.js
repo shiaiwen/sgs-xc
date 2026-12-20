@@ -122,20 +122,22 @@ function fetchRuntimeGlobal(name) {
 
 function fetchAppPath(name) {
     if (hasOwn(appPathCache, name)) return appPathCache[name];
+    let value = '';
     try {
         if (nativeRemote && nativeRemote.app && typeof nativeRemote.app.getPath === 'function') {
-            appPathCache[name] = nativeRemote.app.getPath(name);
-            return appPathCache[name];
-        }
-        if (ipcRenderer && typeof ipcRenderer.sendSync === 'function') {
-            appPathCache[name] = ipcRenderer.sendSync('get-app-path-sync', name);
-            return appPathCache[name];
+            value = nativeRemote.app.getPath(name);
+        } else if (ipcRenderer && typeof ipcRenderer.sendSync === 'function') {
+            value = ipcRenderer.sendSync('get-app-path-sync', name);
         }
     } catch (error) {
         console.warn('get app path failed:', name, error);
     }
-    appPathCache[name] = '';
-    return '';
+    if (typeof value !== 'string' || !value) {
+        const appData = process.env.APPDATA;
+        value = name === 'userData' && appData ? require('path').join(appData, 'SGSOL') : '';
+    }
+    appPathCache[name] = value;
+    return value;
 }
 
 const remote = {
@@ -274,24 +276,7 @@ function getRemoteGlobalCompat(name, fallbackValue) {
 }
 
 function getAppPathCompat(name) {
-    try {
-        if (remote && remote.app && typeof remote.app.getPath === 'function') {
-            const value = remote.app.getPath(name);
-            if (value) return value;
-        }
-    } catch (error) {
-        console.warn('get app path failed:', name, error);
-    }
-    if (name === 'userData') {
-        try {
-            const path = require('path');
-            const appData = process.env.APPDATA || '';
-            if (appData) return path.join(appData, 'SGSOL');
-        } catch (error) {
-            console.warn('fallback userData path failed:', error);
-        }
-    }
-    return '';
+    return fetchAppPath(name);
 }
 
 async function invokeCompat(channel, ...args) {
@@ -428,194 +413,164 @@ function installReportWindowPageBridge(webview) {
 }
 
 function initElectronFrame() {
+  for (const id of ['min', 'max', 'close']) {
+    document.getElementById(id)?.addEventListener('click', () => {
+      ipcRenderer.send(`window-${id}`)
+    })
+  }
 
+  // 双击标题栏也会切换窗口状态，以主进程通知为准。
+  ipcRenderer.on('window-maximized', (_event, maximized) => {
+    document.getElementById('topDiv')?.toggleAttribute('maximized', maximized)
+  })
 
-    var max = document.getElementById('max');
-    if (max) {
-        max.addEventListener('click', () => {
-            //发送最大化命令
-            ipcRenderer.send('window-max');
-            //最大化图形切换
-            if (max.getAttribute('name') == 'max') {
-                max.setAttribute('name', 'min');
-            } else {
-                max.setAttribute('name', 'max');
-            }
-            if (max.getAttribute('name') == 'max') {
-                max.setAttribute('src', 'res/button_05.png');
-            } else {
-                max.setAttribute('src', 'res/button_01.png');
-            }
+  const feed = document.getElementById('eFeed')
+  if (feed) feed.addEventListener('click', () => ipcRenderer.send('e-feed'))
+  const office = document.getElementById('eOffice')
+  if (office)
+    office.addEventListener('click', () => ipcRenderer.send('e-office'))
+  const chagre = document.getElementById('eChagre')
+  if (chagre) {
+    chagre.addEventListener('click', () => {
+      const webview = document.getElementById('wb')
+      if (!webview) return
+      webview.executeJavaScript('if(window.OpenPay){ window.OpenPay(); }')
+    })
+  }
+  const clear = document.getElementById('eClear')
+  if (clear) clear.addEventListener('click', () => ipcRenderer.send('e-clear'))
+  const searchBtn = document.getElementById('eBtn')
+  if (searchBtn) {
+    searchBtn.addEventListener('click', () => {
+      const input = document.getElementById('eInput')
+      ipcRenderer.send('e-search', input ? input.value : '三国杀OL')
+    })
+  }
+  const setting = document.getElementById('setting')
+  if (setting) {
+    setting.addEventListener('click', () => {
+      ipcRenderer.send('show-context-menu')
+    })
+    setting.addEventListener('contextmenu', (event) => {
+      event.preventDefault()
+      ipcRenderer.send('show-context-menu')
+    })
+  }
+  let webview = document.getElementById('wb')
+  // let sidebar = document.getElementById('sidebar');
+  // sidebar.addEventListener("dom-ready", function () {
+  //     //alert(sidebar.src)
+  //
+  //     // ipcRenderer.on('onF6', (e, msg) => {
+  //         sidebar.openDevTools({ mode: 'detach' })
+  //     // })
+  //     ipcRenderer.on('console-message-sidebar', (e, msg) => {
+  //         console.warn(msg);
+  //     });
+  // })
+  var loginURL = getRemoteGlobalCompat('LoginURL', [])
+  var loginForm = Number(getRemoteGlobalCompat('PackageId', 1)) || 1
 
-        })
-
-        max.addEventListener('mousemove', () => {
-            //最大化图形切换
-            if (max.getAttribute('name') == 'max') {
-                max.setAttribute('src', 'res/button_06.png');
-            } else {
-                max.setAttribute('src', 'res/button_02.png');
-            }
-        })
-        max.addEventListener('mouseout', () => {
-            if (max.getAttribute('name') == 'max') {
-                max.setAttribute('src', 'res/button_05.png');
-            } else {
-                max.setAttribute('src', 'res/button_01.png');
-            }
-        })
-    }
-
-    var min = document.getElementById('min');
-    if (min) {
-        min.addEventListener('click', () => {
-            //发送最小化命令
-            ipcRenderer.send('window-min');
-        })
-    }
-
-    var close = document.getElementById('close');
-    if (close) {
-        close.addEventListener('click', () => {
-            ipcRenderer.send('window-close');
-        })
-    }
-    const feed = document.getElementById('eFeed');
-    if (feed) feed.addEventListener('click', () => ipcRenderer.send('e-feed'));
-    const office = document.getElementById('eOffice');
-    if (office) office.addEventListener('click', () => ipcRenderer.send('e-office'));
-    const chagre = document.getElementById('eChagre');
-    if (chagre) {
-        chagre.addEventListener('click', () => {
-            const webview = document.getElementById('wb');
-            if (!webview) return;
-            webview.executeJavaScript("if(window.OpenPay){ window.OpenPay(); }");
-        });
-    }
-    const clear = document.getElementById('eClear');
-    if (clear) clear.addEventListener('click', () => ipcRenderer.send('e-clear'));
-    const searchBtn = document.getElementById('eBtn');
-    if (searchBtn) {
-        searchBtn.addEventListener('click', () => {
-            const input = document.getElementById('eInput');
-            ipcRenderer.send('e-search', input ? input.value : '三国杀OL');
-        });
-    }
-    let setting = document.getElementById('icon') || document.getElementById('setting') || document.getElementById('WDVerSion') || document.querySelector('#topDiv img');
-    if (setting) {
-        setting.style.webkitAppRegion = 'no-drag';
-        setting.addEventListener('click', () => {
-            ipcRenderer.send('show-context-menu');
-        });
-        setting.addEventListener('contextmenu', (event) => {
-            event.preventDefault();
-            ipcRenderer.send('show-context-menu');
-        });
-    }
-    // let  menu = document.getElementById('cmenu');
-    // if (menu) {
-    //     setting.addEventListener('mouseover', () => {
-    //         ipcRenderer.send('show-context-menu');
-    //     })
-    // }
-
-    let webview = document.getElementById('wb');
-    // let sidebar = document.getElementById('sidebar');
-    // sidebar.addEventListener("dom-ready", function () {
-    //     //alert(sidebar.src)
-    //
-    //     // ipcRenderer.on('onF6', (e, msg) => {
-    //         sidebar.openDevTools({ mode: 'detach' })
-    //     // })
-    //     ipcRenderer.on('console-message-sidebar', (e, msg) => {
-    //         console.warn(msg);
-    //     });
-    // })
-    var loginURL = getRemoteGlobalCompat('LoginURL', []);
-    var loginForm = Number(getRemoteGlobalCompat('PackageId', 1)) || 1;
-
-    if (getRemoteGlobalCompat('IsTest', false)) {
-        if (loginForm == 1 || loginForm == 2) {
-            webview.src = getRemoteGlobalCompat('URLOffTest', '');
-        } else {
-            webview.src = getRemoteGlobalCompat('URLLYTest', '');
-        }
+  if (getRemoteGlobalCompat('IsTest', false)) {
+    if (loginForm == 1 || loginForm == 2) {
+      webview.src = getRemoteGlobalCompat('URLOffTest', '')
     } else {
-        let src = Array.isArray(loginURL) ? loginURL[loginForm - 1] : loginURL;
-        if (src) {
-            src += src.indexOf('?') !== -1 ? '&t=' + Math.floor(Date.now()) : '?t=' + Math.floor(Date.now());
-            webview.src = src;
+      webview.src = getRemoteGlobalCompat('URLLYTest', '')
+    }
+  } else {
+    let src = Array.isArray(loginURL) ? loginURL[loginForm - 1] : loginURL
+    if (src) {
+      src +=
+        src.indexOf('?') !== -1
+          ? '&t=' + Math.floor(Date.now())
+          : '?t=' + Math.floor(Date.now())
+      webview.src = src
+    }
+  }
+  //webview.src = 'http://10.225.11.80:8080'
+  // 游戏页面切换时保留最后一次选择，等新页面就绪再同步。
+  let resolution = ''
+  const syncResolution = () => {
+    if (!resolution || !developmentWebviewReady) return
+    const [width, height] = resolution.split('*').map(Number)
+    webview
+      .executeJavaScript(
+        `(() => {
+          const context = window.SystemContext
+          if (!context) return
+          context.GAME_MIN_WIDTH = ${width}
+          context.GAME_MIN_HEIGHT = ${height}
+          window.dispatchEvent(new Event('resize'))
+        })()`,
+      )
+      .catch((error) => console.warn('同步游戏分辨率失败', error))
+  }
+
+  const msgList = {
+    channel(packageId) {
+      const list = Array.isArray(loginURL) ? loginURL : []
+      const index = Number(packageId) - 1
+      let url = list[index] || list[0]
+      if (!url) return
+      url +=
+        url.indexOf('?') !== -1
+          ? '&t=' + Date.now()
+          : '?t=' + Math.floor(Date.now())
+      try {
+        if (developmentWebviewReady) {
+          webview.loadURL(url)
+          return
         }
-    }
-    //webview.src = 'http://10.225.11.80:8080'
-    const msgList = {
-        channel(packageId) {
-            const list = Array.isArray(loginURL) ? loginURL : [];
-            const index = Number(packageId) - 1;
-            let url = list[index] || list[0];
-            if (!url) return;
-            url += url.indexOf('?') !== -1 ? '&t=' + Date.now() : '?t=' + Math.floor(Date.now());
-            try {
-                if (developmentWebviewReady) {
-                    webview.loadURL(url);
-                    return;
-                }
-            } catch (error) {
-                console.warn('切换大区时 loadURL 失败，改为设置 src', error);
-            }
-            webview.src = url;
-        },
-        executeJS(str) {
-            if (typeof str !== 'string' || !str.trim()) return;
-            const result = webview.executeJavaScript(`(()=>{try{${str}}catch(error){console.error('[xiaochao] rendererMsg executeJS failed:',error);}})()`);
-            if (result && typeof result.catch === 'function') {
-                result.catch((error) => console.error('[xiaochao] rendererMsg executeJS failed:', error));
-            }
-        },
-        changeSize(wh) {
+      } catch (error) {
+        console.warn('切换大区时 loadURL 失败，改为设置 src', error)
+      }
+      webview.src = url
+    },
+    executeJS(str) {
+      if (typeof str !== 'string' || !str.trim()) return
+      const result = webview.executeJavaScript(
+        `(()=>{try{${str}}catch(error){console.error('[xiaochao] rendererMsg executeJS failed:',error);}})()`,
+      )
+      if (result && typeof result.catch === 'function') {
+        result.catch((error) =>
+          console.error('[xiaochao] rendererMsg executeJS failed:', error),
+        )
+      }
+    },
+    changeSize(wh) {
+      if (typeof wh !== 'string' || !/^[1-9]\d*\*[1-9]\d*$/.test(wh)) return
+      resolution = wh
+      syncResolution()
+    },
+  }
 
-            let dimensions = wh.split('*');
-            let width = dimensions[0];
-            let height = dimensions[1];
-            webview
-              .executeJavaScript(
-                `console.warn(wh);if(window.SystemContext){
-                    window.SystemContext.GAME_MIN_WIDTH = '${width}'
-                    window.SystemContext.GAME_MIN_HEIGHT = '${height}'
-                  }`
-              )
-              .then(() => {
-                  ipcRenderer.send('setBounds')
-              })
-        },
-    }
-
-    window.msgList = msgList
-    ipcRenderer.on('rendererMsg', (e, msg, param) => {
-        if (msgList[msg]) msgList[msg](param)
+  window.msgList = msgList
+  ipcRenderer.on('rendererMsg', (e, msg, param) => {
+    if (msgList[msg]) msgList[msg](param)
+  })
+  let isDeBug = getRemoteGlobalCompat('IsDebug', false)
+  webview.setAttribute('IsDebug', isDeBug)
+  if (!webview.__sgsolF6Bound) {
+    webview.__sgsolF6Bound = true
+    ipcRenderer.on('onF6', (e, msg) => {
+      webview.openDevTools({ mode: 'detach' })
     })
-    let isDeBug = getRemoteGlobalCompat('IsDebug', false);
-    webview.setAttribute("IsDebug", isDeBug)
-    if (!webview.__sgsolF6Bound) {
-        webview.__sgsolF6Bound = true;
-        ipcRenderer.on('onF6', (e, msg) => {
-            webview.openDevTools({ mode: 'detach' })
-        })
-    }
-    if (!webview.__xcFocusWebviewBound) {
-        webview.__xcFocusWebviewBound = true;
-        // 小抄输入框聚焦时（经 electron_renderer.js 的 focusWebview 转发）把原生
-        // 键盘焦点/输入法状态委派回 webview，修复旧版 Chromium guest 焦点脱钩
-        // 导致的按键丢失与中文输入法失效。
-        webview.addEventListener('ipc-message', (event) => {
-            if (event.channel === 'xiaochao-focus-webview') webview.focus();
-        });
-    }
-    webview.addEventListener("dom-ready", function () {
-        developmentWebviewReady = true;
-        installReportWindowPageBridge(webview);
-        loadScript(webview);
+  }
+  if (!webview.__xcFocusWebviewBound) {
+    webview.__xcFocusWebviewBound = true
+    // 小抄输入框聚焦时（经 electron_renderer.js 的 focusWebview 转发）把原生
+    // 键盘焦点/输入法状态委派回 webview，修复旧版 Chromium guest 焦点脱钩
+    // 导致的按键丢失与中文输入法失效。
+    webview.addEventListener('ipc-message', (event) => {
+      if (event.channel === 'xiaochao-focus-webview') webview.focus()
     })
+  }
+  webview.addEventListener('dom-ready', function () {
+    developmentWebviewReady = true
+    syncResolution()
+    installReportWindowPageBridge(webview)
+    loadScript(webview)
+  })
 }
 
 ipcRenderer.on('set-video-path', (event, url) => {

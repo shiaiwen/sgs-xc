@@ -85,7 +85,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
   let spriteSourceUrl = '';
   let spriteSize = { width: 0, height: 0 };
   let idleEffects: Record<string, UnknownRecord> = {};
-  let actionEffects: UnknownRecord[] = [];
+  const actionEffects: UnknownRecord[] = [];
   let actionToken = 0;
   let resizeBound = false;
   let videoElement: HTMLVideoElement | null = null;
@@ -684,7 +684,7 @@ export function createSkinBackgroundRenderer(options: SkinBackgroundRendererOpti
     if (!layer) return;
     if (!bgSprite && !layerBg) return;
     if (!bgSprite && layerBg) {
-      let state = nativeBackground;
+      const state = nativeBackground;
       if (state?.image === layerBg) {
         state.blocked = true;
         return;

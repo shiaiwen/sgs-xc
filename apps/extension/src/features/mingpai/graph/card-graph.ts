@@ -171,13 +171,15 @@ export class CardSlot {
   }
 
   get head(): CardSlot {
-    let node: CardSlot = this;
+    if (!this.prev) return this
+    let node: CardSlot = this.prev
     while (node.prev) node = node.prev;
     return node;
   }
 
   get end(): CardSlot {
-    let node: CardSlot = this;
+    if (!this.next) return this
+    let node: CardSlot = this.next
     while (node.next) node = node.next;
     return node;
   }
@@ -220,20 +222,14 @@ export class CardSlot {
     [this.next, other.next] = [other.next, this.next];
     if (this.next) this.next.prev = this;
     if (other.next) other.next.prev = other;
-    let node = other;
-    while (node.prev && node.prev.id !== node.id) {
-      node.prev.id = node.id;
-      node = node.prev;
+    for (let node of [other, this] as CardSlot[]) {
+      while (node.prev && node.prev.id !== node.id) {
+        node.prev.id = node.id
+        node = node.prev
+      }
+      node.plot(true)
+      drawZone(node.zone)
     }
-    node.plot(true);
-    drawZone(node.zone);
-    node = this;
-    while (node.prev && node.prev.id !== node.id) {
-      node.prev.id = node.id;
-      node = node.prev;
-    }
-    node.plot(true);
-    drawZone(node.zone);
     return this;
   }
 
@@ -327,11 +323,8 @@ export class CardSlot {
     }
     if (found) {
       if (newId) {
-        let node: CardSlot = this;
-        for (node.id = newId; node.next; ) {
-          node = node.next;
-          node.id = newId;
-        }
+        this.id = newId
+        for (let node = this.next; node; node = node.next) node.id = newId
       }
       this.destroy();
       return this;
@@ -893,7 +886,7 @@ function takeNamedPileCards(
 
 function takeKnownTop(cards: CardSlot[], count: number, zoneId: string): CardSlot[] {
   const taken: CardSlot[] = [];
-  let index = 0;
+  const index = 0;
   while (taken.length < count && index < cards.length) {
     const slot = cards[index];
     if (slot?.pileEdge === 'bottom' && slot.key > 0) break;

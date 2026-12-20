@@ -159,17 +159,17 @@ export function createMethodPatcher(): MethodPatcher {
       if (!descriptor || typeof originalGet !== 'function') return false;
       if (!claim(target, name)) return false;
       // 原型上的 getter 由实例触发，originalGet 需以当次访问的实例为 this。
-      let receiver: unknown = target;
-      const active = createGetter(() => originalGet.call(receiver));
+      const context: { receiver: unknown } = { receiver: target }
+      const active = createGetter(() => originalGet.call(context.receiver))
       let restored = false;
       const getter = function (this: unknown) {
         if (restored) return originalGet.call(this);
-        const previous = receiver;
-        receiver = this;
+        const previous = context.receiver
+        context.receiver = this
         try {
           return active();
         } finally {
-          receiver = previous;
+          context.receiver = previous
         }
       };
       try {

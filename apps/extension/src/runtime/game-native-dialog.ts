@@ -1582,10 +1582,6 @@ export function installGameNativePopupProtector(
     }
   };
   bag.__xcGameNativePopupProtectorDispose = dispose;
-  try {
-  } catch {
-    // ignore
-  }
   return dispose;
 }
 

@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { CONFIG_ACCOUNT_SYNC_EVENT } from '../../config/config-store.ts';
 import { resolveGameAccountId } from '../../runtime/game-account-session.ts';
 import { showToast } from '../toast/show-toast.ts';
+import CopyIcon from '../icons/CopyIcon.vue';
 
 const gameUserId = ref('');
 let lastShownId = '';
@@ -54,6 +55,24 @@ onBeforeUnmount(() => {
     :data-tooltip="entryTooltip"
     @click="copyGameUserId"
   >
-  id: <span class="xiaochao-game-user-id-row__value">{{ displayId }}</span>
+  <span class="xiaochao-game-user-id-row__label">id:</span>
+    <span class="xiaochao-game-user-id-row__value">{{ displayId }}</span>
+    <CopyIcon class="xiaochao-game-user-id-row__copy-icon" />
   </button>
 </template>
+
+<style scoped>
+.xiaochao-game-user-id-row__copy-icon {
+  align-self: center;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  margin-left: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.8;
+}
+</style>

@@ -4,12 +4,12 @@
 
 import { computed, ref, type Ref } from 'vue';
 
-/** 一级页面。原“配置”页已并入“常规”（id 仍为 cards，兼容已保存的选中状态）。
- * “山河图”和“工具”合并为“其他”，避免两个标签页内容稀疏。 */
+/** 一级页面：明牌、设置、其他。cards id 沿用旧值以兼容已保存的选中状态。 */
 export const XIAOCHAO_PANEL_TABS = [
-  { id: 'cards', label: '常规' },
-  { id: 'others', label: '其他' }
-] as const;
+  { id: 'cards', label: '明牌' },
+  { id: 'settings', label: '设置' },
+  { id: 'others', label: '其他' },
+] as const
 
 export type XiaochaoPanelTabId = typeof XIAOCHAO_PANEL_TABS[number]['id'];
 

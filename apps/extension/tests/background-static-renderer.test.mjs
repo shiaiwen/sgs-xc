@@ -22,13 +22,23 @@ test('静态背景异步载入原图后只缩放一次，加载完成前保留�
     size(width, height) { this.width = width; this.height = height; }
     on() {} off() {} once() {}
   }
-  let image;
+  const images = []
   let finish;
   class Image extends Sprite {
-    constructor() { super(); image = this; }
-    set skin(value) { this._skin = value; if (!value) this.texture = null; }
-    get skin() { return this._skin; }
-    loadImage() { assert.fail('不调用签名随引擎版本变化的 loadImage'); }
+    constructor() {
+      super()
+      images.push(this)
+    }
+    set skin(value) {
+      this._skin = value
+      if (!value) this.texture = null
+    }
+    get skin() {
+      return this._skin
+    }
+    loadImage() {
+      assert.fail('不调用签名随引擎版本变化的 loadImage')
+    }
   }
   const layer = new Sprite();
   layer.bg = { visible: true };
@@ -48,7 +58,7 @@ test('静态背景异步载入原图后只缩放一次，加载完成前保留�
       Loader: { IMAGE: 'image' },
       loader: { load(url, handler, _progress, type) {
         assert.equal(type, 'image');
-        image.url = url;
+        images.at(-1).url = url
         finish = (texture) => handler.runWith(texture);
       } },
       Handler: { create: (owner, fn) => ({ runWith: (texture) => fn.call(owner, texture) }) }
@@ -58,7 +68,8 @@ test('静态背景异步载入原图后只缩放一次，加载完成前保留�
   });
   await renderer.setEnabled(true);
   await renderer.setBackground({ url: 'blob:full-background-image', type: 0, width: 800, height: 450 });
-  assert.equal(image.url, 'blob:full-background-image');
+  const image = images.at(-1)
+  assert.equal(image.url, 'blob:full-background-image')
   assert.equal(layer.bg.visible, true);
   image.texture = { width: 1920, height: 1080, sourceWidth: 1920, sourceHeight: 1080 };
   image.scaleX = image.scaleY = 4;

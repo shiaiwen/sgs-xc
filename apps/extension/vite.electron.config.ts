@@ -30,6 +30,11 @@ export default defineConfig({
       devFast ? AUTHOR_TIP_PORTAL_ORIGIN_LOCAL : AUTHOR_TIP_PORTAL_ORIGIN_REMOTE
     ),
   },
+  resolve: {
+    alias: {
+      '@': resolve(import.meta.dirname, 'src')
+    }
+  },
   build: {
     outDir: 'dist/electron',
     emptyOutDir: !devFast,

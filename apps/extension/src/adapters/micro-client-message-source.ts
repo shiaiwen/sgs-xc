@@ -45,7 +45,7 @@ type MicroClientMessageWindow = Window;
 export interface MicroClientMessageSourceOptions {
   /** 游戏处理协议前改写原始对象，例如屏蔽设置。 */
   mutateMessage?: (payload: Record<string, unknown>, className: string) => void;
-  /** 为 true 时不交给游戏原 handler，用于狗托等必须整包丢弃的协议。 */
+  /** 为 true 时不交给游戏原 handler，用于势力口号、动画大表情等整包丢弃场景。 */
   shouldDropProtocolEvent?: (className: string, payload: Record<string, unknown>) => boolean;
 }
 

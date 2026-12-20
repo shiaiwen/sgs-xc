@@ -229,6 +229,7 @@ async function createZip(zipPath, entries, cwd) {
 }
 
 async function main() {
+  await run('npm', ['run', 'lint'], repoRoot)
   clearPreviousReleaseOutput();
 
   const requiredShellFiles = [

@@ -145,7 +145,7 @@ export default async function interceptor(mainWindow) {
                 callback({});
             }
         } else if (url.startsWith('https://web.sanguosha.com/220/h5_2/res/runtime/pc/wallpaper/bg/')) {
-            const regex = /\/(\d+)\.(jpg|png)(?=\?v=\-?\d+|$)/;
+            const regex = /\/(\d+)\.(jpg|png)(?=\?v=-?\d+|$)/
             const match = url.match(regex);
             if (match) {
                 const index = bgList.indexOf(parseInt(match[1])) + 1;

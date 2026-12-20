@@ -27,6 +27,7 @@ import {
     shell,
     systemPreferences
 } from 'electron';
+import shellWindow from './tools/release-app-shell/shell-window.cjs'
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -37,9 +38,7 @@ import appPackage from './package.json' with { type: 'json' };
 import { createHtmlReportOpener } from './report-window.js';
 import { createCustomBackgroundDiskStore } from './shared-data-store.js';
 import { createSharedStore, normalizeCredentials as normalizeSharedCredentials } from './shared-store.js';
-import microClientUpdate from './tools/release-app-shell/micro-client-update.js';
 
-const { scheduleMicroClientUpdate } = microClientUpdate;
 const moduleDirectory = import.meta.dirname;
 const requireNative = createRequire(import.meta.url);
 
@@ -168,6 +167,8 @@ async function createWindow() {
     console.log("createWindow");
     const savedSize = readSavedWindowSize();
     mainWindow = new BrowserWindow({
+        show: false,
+        backgroundColor: shellWindow.backgroundColor,
         width: savedSize.width,
         height: savedSize.height,
         frame: false,
@@ -199,19 +200,7 @@ async function createWindow() {
             console.error('interceptor init failed:', error);
         }
     }
-    mainWindow.loadFile('./index_wd.html');
-    scheduleMicroClientUpdate({
-        app,
-        dialog,
-        BrowserWindow,
-        screen,
-        getMainWindow: () => mainWindow,
-        logMessage,
-        getScriptPath: () => {
-            const resolved = resolveLocalScriptPath();
-            return resolved ? resolved.path : scriptPath;
-        }
-    });
+    shellWindow.loadShell(mainWindow)
     if (config.get('firstTime', true) === true || config.get('firstTimeAnnouncementSeen', false) !== true) {
         firstTimeAnnouncement(mainWindow);
     }
@@ -341,6 +330,13 @@ ipcMain.on('get-app-path-sync', (event, name) => {
     }
 });
 
+// 开发壳由 Vite 热更新，明确告知游戏页不支持安装线上脚本。
+ipcMain.handle('xiaochao-update-status', () => ({
+  supported: false,
+  silent: false,
+  scriptVersion: appPackage.version,
+}))
+
 // 渲染/preload 拉取待注入的小抄脚本（异步 / 同步两套）
 ipcMain.handle('read-local-script', async () => readLocalScriptCached());
 
@@ -363,14 +359,6 @@ ipcMain.handle('open-external', (event, url) => {
     if (!/^https?:\/\//i.test(value)) return false;
     shell.openExternal(value);
     return true;
-});
-
-ipcMain.on('setBounds', () => {
-    if (!mainWindow) return;
-    mainWindow.setBounds({
-        width: config.get('width', 1400),
-        height: config.get('height', 820)
-    });
 });
 
 ipcMain.handle('get-userlist', () => config.get('userlist', []));
@@ -1015,7 +1003,7 @@ function scheduleSaveWindowSize(window) {
 }
 
 /**
- * 弹框选择分辨率并持久化，立即 setBounds。
+ * 选择并保存分辨率，退出全屏或最大化后应用。
  * 同时通知页面里的游戏改 SystemContext 的最小分辨率，保持和窗口一致。
  */
 function resizeWindow(window) {
@@ -1033,19 +1021,14 @@ function resizeWindow(window) {
         cancelId: WINDOW_SIZE_PRESETS.length
     }).then((data) => {
         const size = WINDOW_SIZE_PRESETS[data.response];
-        if (!size) return;
+        if (!size || window.isDestroyed()) return;
         config.set('width', size.width);
         config.set('height', size.height);
         if (saveWindowSizeTimer) {
             clearTimeout(saveWindowSizeTimer);
             saveWindowSizeTimer = null;
         }
-        window.setBounds({ width: size.width, height: size.height });
-        try {
-            window.webContents.send('rendererMsg', 'changeSize', `${size.width}*${size.height}`);
-        } catch (error) {
-            console.warn('通知页面改分辨率失败:', error);
-        }
+        shellWindow.applyResolution(window, size)
     });
 }
 

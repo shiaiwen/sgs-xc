@@ -29,18 +29,12 @@ export function detectAutoBotKind(input: {
   return 1;
 }
 
-export type HallCreatePlan = 'none' | 'country' | 'junzheng-drill' | 'identity-drill';
+export type HallCreatePlan = 'none' | 'identity-drill';
 
-/**
- * 只在这三个大厅页建房：身份演武、国战演武、欢乐。
- * 国战建房窗口是 CreatOFRoomWindow，身份演武和欢乐走 CreateTableWindow。
- */
+/** 自动挂机只在身份演武大厅建房，其他模式不处理。 */
 export function hallCreatePlan(label: string): HallCreatePlan {
   const text = String(label || '').replace(/\s/g, '');
-  if (text.includes('国战演武')) return 'country';
-  if (text.includes('身份演武')) return 'identity-drill';
-  if (text.includes('欢乐') && !text.includes('演武')) return 'identity-drill';
-  return 'none';
+  return text.includes('身份演武') ? 'identity-drill' : 'none';
 }
 
 /** 自建托管房/演武房直接代开；普通房只有房主且座位已满时代开。 */

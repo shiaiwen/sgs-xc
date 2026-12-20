@@ -64,6 +64,7 @@ export async function saveBackground(account, id, buffer, input) {
   }
   const metadata = {
     id, mime, isVideo: mime.startsWith('video/'), width, height,
+    // eslint-disable-next-line no-control-regex -- 清除文件名中的路径分隔符和控制字符
     fileName: String(input.fileName || '背景').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200),
     size: buffer.length, updatedAt: Date.now()
   };

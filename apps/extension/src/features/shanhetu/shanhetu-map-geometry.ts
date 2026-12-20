@@ -72,9 +72,9 @@ export function readMapViewport(
   const viewY = Number(cityView.y) || 0;
   const viewW = Number(cityView.width) || 0;
   const viewH = Number(cityView.height) || 0;
-  let left = viewW > 0 ? -viewX : -Infinity;
+  const left = viewW > 0 ? -viewX : -Infinity;
   let top = viewH > 0 ? -viewY : -Infinity;
-  let right = viewW > 0 ? viewW - viewX : Infinity;
+  const right = viewW > 0 ? viewW - viewX : Infinity;
   let bottom = viewH > 0 ? viewH - viewY : Infinity;
 
   const pad = ROGUE_MAP_STYLE.viewportPad;
@@ -151,7 +151,7 @@ function projectNodeTreeBounds(
   for (let index = 0; index < count; index += 1) {
     const getter = node.getChildAt;
     if (typeof getter !== 'function') break;
-    const child = asRecord((getter as Function).call(node, index));
+    const child = asRecord(getter.call(node, index))
     if (!child || !isVisible(child)) continue;
     const bounds = projectNodeTreeBounds(parent, child, depth - 1);
     if (bounds) merged = merged ? unionBounds(merged, bounds) : bounds;
@@ -177,10 +177,10 @@ function projectNodeBounds(
         | undefined;
       const p0 = Point ? new Point(0, 0) : { x: 0, y: 0 };
       const p1 = Point ? new Point(width, height) : { x: width, y: height };
-      const g0 = (node.localToGlobal as Function).call(node, p0);
-      const g1 = (node.localToGlobal as Function).call(node, p1);
-      const l0 = (parent.globalToLocal as Function).call(parent, g0);
-      const l1 = (parent.globalToLocal as Function).call(parent, g1);
+      const g0 = node.localToGlobal(p0)
+      const g1 = node.localToGlobal(p1)
+      const l0 = parent.globalToLocal(g0)
+      const l1 = parent.globalToLocal(g1)
       const xs = [Number(l0?.x), Number(l1?.x)].filter(Number.isFinite);
       const ys = [Number(l0?.y), Number(l1?.y)].filter(Number.isFinite);
       if (xs.length === 2 && ys.length === 2) {
@@ -282,9 +282,10 @@ export function resolveCityGeometry(
   meta: RogueCityMeta
 ): RogueCityGeometry {
   const getter = cityView?.GetCityItemById;
-  const item = typeof getter === 'function'
-    ? asRecord((getter as Function).call(cityView, cityId))
-    : null;
+  const item =
+    typeof getter === 'function'
+      ? asRecord(getter.call(cityView, cityId))
+      : null
   if (item) {
     const scaleX = Number(item.scaleX) || Number(cityView?.directionX) || 1;
     const scaleY = Number(item.scaleY) || Number(cityView?.directionY) || scaleX;
@@ -320,7 +321,7 @@ export function resolveCityGeometry(
 export function cityImageReady(cityView: UnknownRecord | null, cityId: string | number): boolean {
   const getter = cityView?.GetCityItemById;
   if (typeof getter !== 'function') return true;
-  const item = asRecord((getter as Function).call(cityView, cityId));
+  const item = asRecord(getter.call(cityView, cityId))
   if (!item) return true;
   const posX = Number(item.x);
   const posY = Number(item.y);
@@ -376,7 +377,7 @@ export function readCityHasEvent(
 ): 'true' | 'false' | 'unknown' {
   const getter = cityView?.GetCityItemById;
   if (typeof getter !== 'function') return 'unknown';
-  const item = asRecord((getter as Function).call(cityView, cityId));
+  const item = asRecord(getter.call(cityView, cityId))
   if (!item) return 'unknown';
   // 游戏侧偶发用 0/1，不能只认严格布尔。
   if (item.HasEvent === true || item.HasEvent === 1) return 'true';

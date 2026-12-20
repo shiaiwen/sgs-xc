@@ -21,8 +21,10 @@ export function validateAnniversaryIdentity(body) {
   const account = body.account.trim().toLowerCase();
   const userId = body.userId;
   const regionKey = body.regionKey ?? '';
+  // eslint-disable-next-line no-control-regex -- 拒绝账号中的空白、分隔符和控制字符
   if (!account || account.length > 128 || /[\s:\x00-\x1f]/.test(account) || account !== body.account
     || !USER_ID_PATTERN.test(userId) || /^0+$/.test(userId)
+    // eslint-disable-next-line no-control-regex -- 拒绝地区标识中的控制字符
     || typeof regionKey !== 'string' || regionKey.length > 128 || /[\x00-\x1f]/.test(regionKey)) return null;
   const scopeKey = regionKey
     ? `${ACT_ID}:${encodeURIComponent(regionKey)}:${encodeURIComponent(account)}:${userId}`

@@ -4,6 +4,8 @@
  * 点标题栏空白区域也可折叠/展开；按钮（停靠/折叠/插槽内控件）只执行自身动作。
  * pointerdown 冒泡给父级启动拖拽；按钮自身 stop 以免误拖。
  */
+import PanelDockIcon from '../icons/PanelDockIcon.vue';
+
 defineProps({
   collapsed: {
     type: Boolean,
@@ -32,8 +34,8 @@ function onHeaderClick(event) {
       <slot />
     </div>
     <button
-      type="button"
       id="toggle-me"
+      type="button"
       class="xc-frame-toggle xiaochao-panel__toggle"
       :data-collapsed="collapsed ? '1' : '0'"
       :aria-expanded="String(!collapsed)"
@@ -57,15 +59,10 @@ function onHeaderClick(event) {
       @pointerdown.stop
       @click="$emit('toggle-dock')"
     >
-      <svg
+      <PanelDockIcon
         class="xc-frame-dock-button__icon"
-        viewBox="0 0 20 20"
-        aria-hidden="true"
-      >
-        <rect x="2" y="3" width="16" height="14" rx="2" />
-        <path d="M13 3v14" />
-        <path :d="dockedRight ? 'M9 7l-3 3 3 3' : 'M6 7l3 3-3 3'" />
-      </svg>
+        :docked-right="dockedRight"
+      />
     </button>
   </header>
 </template>

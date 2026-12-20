@@ -303,7 +303,7 @@ export function installNativeMingpaiPreviewController(
     if (!seatHasHandPossibleIntelligence(seat.seatId)) return [];
     const knownIdSet = new Set([...knownCardIds, ...engineHandIds]);
     const excludePossible = new Set([...knownIdSet, ...equipmentIds, ...skillZoneCardIds]);
-    let possibleGroups = mingpaiEngine
+    const possibleGroups = mingpaiEngine
       ? buildSeatPossibleGroupViews(seat.seatId, excludePossible)
       : [];
     const coveredPossibleIds = new Set(possibleGroups.flatMap((group) => (
@@ -772,7 +772,7 @@ export function installNativeMingpaiPreviewController(
         if (!location) return true;
         return location.zone === HAND_ZONE && location.seatId === seat.seatId;
       };
-      let cardIds = engineHandIds
+      const cardIds = engineHandIds
         .filter((cardId) => currentKnownIds.has(cardId) && isCardInThisHand(cardId));
       // 场景明确可见但引擎尚未登记的牌可以补入；已被引擎定位到别区的旧卡号不能补回。
       for (const known of seat.knownCards) {
@@ -1275,13 +1275,17 @@ function toRootPoint(node: UnknownRecord, root: UnknownRecord, x: number, y: num
   try {
     const Point = asRecord((globalThis as UnknownRecord).Laya)?.Point as (new (x: number, y: number) => object) | undefined;
     const makePoint = (px: number, py: number) => (typeof Point === 'function' ? new Point(px, py) : { x: px, y: py });
-    const global = typeof node.localToGlobal === 'function'
-      ? asRecord((node.localToGlobal as Function).call(node, makePoint(x, y)))
-      : { x, y };
+    const global =
+      typeof node.localToGlobal === 'function'
+        ? asRecord(node.localToGlobal(makePoint(x, y)))
+        : { x, y }
     if (!global) return null;
-    const local = typeof root.globalToLocal === 'function'
-      ? asRecord((root.globalToLocal as Function).call(root, makePoint(Number(global.x), Number(global.y))))
-      : global;
+    const local =
+      typeof root.globalToLocal === 'function'
+        ? asRecord(
+            root.globalToLocal(makePoint(Number(global.x), Number(global.y))),
+          )
+        : global
     const px = Number(local?.x);
     const py = Number(local?.y);
     return Number.isFinite(px) && Number.isFinite(py) ? { x: px, y: py } : null;
@@ -1450,7 +1454,7 @@ function canShowTeammateMarks(): boolean {
   const getClass = runtime?.class;
   if (typeof getClass !== 'function') return true;
   try {
-    const setting = asRecord((getClass as Function).call(runtime, 'SettingManager'));
+    const setting = asRecord(getClass.call(runtime, 'SettingManager'))
     const skillSets = asRecord(setting?.SkillSets);
     return skillSets?.IsShowCardTag !== false;
   } catch {

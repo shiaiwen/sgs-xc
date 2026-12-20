@@ -1,7 +1,6 @@
 <script setup>
 /** 游戏辅助开关：进阶辅助、自动换将、百胜。 */
 import { onBeforeUnmount, reactive } from 'vue';
-import BlockCheck from '../BlockCheck.vue';
 import {
   AUTO_HG_ENABLED_KEY,
   BAI_SHENG_ENABLED_KEY,
@@ -40,20 +39,32 @@ function updateSetting(key, event) {
 <template>
   <section
     class="xiaochao-settings-section xiaochao-game-assist-section"
-    aria-label="辅助功能"
+    aria-label="武将辅助"
   >
     <div class="xiaochao-settings-section__body">
-      <p class="xiaochao-game-assist-section__label">武将辅助</p>
-      <div class="xiaochao-assist-characters">
-        <BlockCheck
+      <div class="xiaochao-settings-grid xiaochao-display-switch-grid">
+        <div
           v-for="setting in EXTRA_ASSIST_CHARACTER_SETTINGS"
           :key="setting.key"
-          class="xiaochao-assist-character-check"
-          :label="setting.label"
-          :tooltip="setting.tooltip"
-          :checked="values[setting.key]"
-          @change="updateSetting(setting.key, $event)"
-        />
+          class="xiaochao-block-switch"
+          :data-tooltip="setting.tooltip"
+        >
+          <span class="xiaochao-block-switch__label">{{ setting.label }}</span>
+          <label
+            class="xiaochao-block-switch__toggle"
+            :data-tooltip="setting.tooltip"
+            :title="setting.tooltip"
+          >
+            <input
+              type="checkbox"
+              :aria-label="setting.label"
+              :checked="values[setting.key]"
+              @change="updateSetting(setting.key, $event)"
+            >
+            <span class="xiaochao-block-switch__slider" />
+            <span class="xiaochao-block-switch__state" aria-hidden="true" />
+          </label>
+        </div>
       </div>
     </div>
   </section>

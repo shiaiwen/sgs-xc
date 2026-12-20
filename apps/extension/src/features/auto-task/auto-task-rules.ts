@@ -25,8 +25,6 @@ export interface RewardFilterContext {
 
 export interface TaskRuleContext extends RewardFilterContext {
   skipTavern: boolean;
-  /** true 时不领取隐藏任务；各界面里已经能领的任务仍会领取。 */
-  skipHiddenRewards: boolean;
   /** 配置中的有效任务 id；配置未加载时为 null。 */
   taskIds: ReadonlySet<number> | null;
   /** 当期武将福利任务 id；配置未加载时为 null。 */
@@ -255,16 +253,9 @@ function lookupTask(access: TaskManagerAccess, id: unknown): unknown {
   return access.call('GetServerTaskDataByTaskID', id) || access.call('GetAllTaskDataByTaskID', id);
 }
 
-/** 任务 id 是否在当日卡牌配置表里。 */
-function isConfigListedTaskId(id: unknown, context: TaskRuleContext): boolean {
-  const numericId = Number(id);
-  return Number.isFinite(numericId) && context.taskIds?.has(numericId) === true;
-}
-
 /**
  * 收集候选任务：先按配置表和酒馆编号查找，再扫任务字典。
- * 活动界面上的可领任务常常只在字典里，不在那几份配置表中。
- * 隐藏奖励开关不在这里截断，只在后面把隐藏任务排除掉。按任务 id 去重。
+ * 活动界面上的可领任务常常只在字典里，不在那几份配置表中。按任务 id 去重。
  */
 export function collectTasks(access: TaskManagerAccess, context: TaskRuleContext): unknown[] {
   const tasks = new Map<string, unknown>();
@@ -392,36 +383,13 @@ function isNewFuliConfigTask(id: unknown, context: TaskRuleContext): boolean {
   return Number.isFinite(numericId) && context.newFuliTaskIds?.has(numericId) === true;
 }
 
-/** 武将福利 / 隐藏入口任务：强制纳入自动领取。 */
-export function isForcedGeneralWelfareTask(task: unknown, context: TaskRuleContext, id: unknown = taskIdOf(task)): boolean {
+/** 武将福利 / 隐藏入口任务：默认全部强制纳入自动领取。 */
+function isForcedGeneralWelfareTask(task: unknown, context: TaskRuleContext, id: unknown = taskIdOf(task)): boolean {
   return isNewFuliConfigTask(id, context)
     || isReturnUnlockTask(id, context)
     || isClassicGeneralShowWelfareTask(task, context)
     || isGnNewFuliStyleTask(task, context)
     || isActivityGeneralWelfareByText(task);
-}
-
-/** 没写进当天任务配置的招募令。拥有武将送的经典三国秀不在这里，那种即使入口藏着也要领。 */
-function isConcealedRewardTask(task: UnknownRecord, context: TaskRuleContext): boolean {
-  if (isClassicGeneralShowWelfareTask(task, context)) return false;
-  const text = `${taskText(task)} ${rewardTextOf(task, context)}`;
-  return /招募令/.test(text);
-}
-
-function gameMarkedHiddenTask(task: UnknownRecord): boolean {
-  const base = asRecord(task.baseVo);
-  return task.currentConfig === false
-    || task.hiddenOrLegacyTask === true
-    || base?.currentConfig === false
-    || base?.hiddenOrLegacyTask === true;
-}
-
-function bypassHiddenTaskRules(task: UnknownRecord, context: TaskRuleContext, id: unknown): boolean {
-  // 拥有武将送的经典三国秀入口是藏起来的，不勾隐藏奖励也要领。
-  if (isClassicGeneralShowWelfareTask(task, context)) return true;
-  // 关闭隐藏奖励时，当天配置里的任务仍可领，包括配置里的招募令。
-  if (context.skipHiddenRewards) return isConfigListedTaskId(id, context);
-  return isForcedGeneralWelfareTask(task, context, id);
 }
 
 function skipCostOrRepeatForForced(task: UnknownRecord, context: TaskRuleContext, id: unknown): boolean {
@@ -434,7 +402,7 @@ function skipCostOrRepeatForForced(task: UnknownRecord, context: TaskRuleContext
 
 /** 无奖励且不在当前配置里的任务视为隐藏或旧任务。 */
 function isHiddenOrLegacyTask(id: unknown, task: UnknownRecord, context: TaskRuleContext): boolean {
-  if (bypassHiddenTaskRules(task, context, id)) return false;
+  if (isForcedGeneralWelfareTask(task, context, id)) return false;
   if (taskRewards(task).length > 0) return false;
   if (context.taskIds) return ![...context.taskIds].some((taskId) => String(taskId) === String(id));
   return task.currentConfig === false || task.hiddenOrLegacyTask === true;
@@ -479,13 +447,7 @@ export function isTaskExcluded(task: unknown, context: TaskRuleContext, id: unkn
   if (EXCLUDED_TASK_IDS.has(numericId)) return true;
   if (record.TaskCompeleMax === true && asRecord(record.baseVo)?.IsRepect !== true) return true;
   if (Number.isFinite(numericId) && TAVERN_TASK_IDS.includes(numericId) && context.skipTavern) return true;
-  // 没进当天配置的招募令仍跳过。经典三国秀和当天配置里的招募令继续往下判断能不能领。
-  if (context.skipHiddenRewards && !isConfigListedTaskId(id, context)
-    && !isClassicGeneralShowWelfareTask(record, context)
-    && (gameMarkedHiddenTask(record) || isConcealedRewardTask(record, context))) {
-    return true;
-  }
-  if (bypassHiddenTaskRules(record, context, id)) {
+  if (isForcedGeneralWelfareTask(record, context, id)) {
     const blockCost = !skipCostOrRepeatForForced(record, context, id) && isCostOrRepeatTask(record);
     return !taskCanAward(record)
       || isExpired(record)

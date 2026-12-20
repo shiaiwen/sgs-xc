@@ -1,0 +1,7 @@
+---
+description: 遵循仓库根目录的代码格式和检查规则
+alwaysApply: true
+---
+
+修改代码前读取并遵循仓库根目录的 [AGENTS.md](../../AGENTS.md)。
+日常只检查改动文件，全量 lint 由打包脚本执行。

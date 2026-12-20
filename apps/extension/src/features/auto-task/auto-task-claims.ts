@@ -8,6 +8,8 @@ const DAILY_ATTEMPT_SUFFIX = '::XC_DAILY_AUTO_CLAIM_ATTEMPTS';
 export const CLAIM_DAILY_ATTEMPT_LIMIT = 3;
 /** 只拉数据、不领奖的请求键，可以反复发送。 */
 const SYNC_KEY_PATTERN = /:sync(?::|$)/;
+/** 新周卡/月卡每日领取以服务器 IsClaimedToday 为准，本地 3 次/天上限会把重试锁死到第二天。 */
+const SERVER_GATED_CLAIM_PATTERN = /^newPrivilege:/;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 同一个请求键 15 秒内不重复发送。 */
@@ -101,7 +103,7 @@ export function createAutoTaskClaims(
 
   /** 记一次发送；当天已到上限时返回 false。 */
   function consumeDailyAttempt(key: string): boolean {
-    if (SYNC_KEY_PATTERN.test(key)) return true;
+    if (SYNC_KEY_PATTERN.test(key) || SERVER_GATED_CLAIM_PATTERN.test(key)) return true;
     const record = readAttempts();
     const used = Number(record.counts[key]) || 0;
     if (used >= CLAIM_DAILY_ATTEMPT_LIMIT) return false;

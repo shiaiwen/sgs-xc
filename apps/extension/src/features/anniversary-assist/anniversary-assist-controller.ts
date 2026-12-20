@@ -448,8 +448,14 @@ export function installAnniversaryAssistController(
           if (sceneTimer !== undefined) globalObject.clearTimeout(sceneTimer);
           sceneTimer = globalObject.setTimeout(() => { sceneTimer = undefined; observeContext(); }, 0);
         };
-        (layer.on as Function).call(layer, event, owner, onScene);
-        sceneSubscription = () => (layer.off as Function).call(layer, event, owner, onScene);
+        layer.on(event, owner, onScene)
+        sceneSubscription = () =>
+          (layer.off as (...args: unknown[]) => void).call(
+            layer,
+            event,
+            owner,
+            onScene,
+          )
       }
     }
     const scopeKey = currentScope()?.scopeKey ?? '';

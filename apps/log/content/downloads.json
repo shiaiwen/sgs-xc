@@ -142,5 +142,11 @@
     "file": "wd-xc-1.0.95.zip",
     "size": 657484,
     "sha256": "42d7b171ed4021ef339442ed36d24166a8c0733287a553c47fc86e86735286e8"
+  },
+  {
+    "version": "1.0.96",
+    "file": "wd-xc-1.0.96.zip",
+    "size": 669296,
+    "sha256": "6ca7f1046f72c9aae447f72c3a2b850602c410fe2fb65337acb768b4d2b37fab"
   }
 ]

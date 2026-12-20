@@ -3,13 +3,16 @@
  * 样式需兼容偏旧 Chromium（避免 :is/:has 等导致整段失效）。
  */
 
-import { DOCK_COLLAPSED_PANEL_HEIGHT, DOCK_COLLAPSED_PANEL_WIDTH, EXPANDED_PANEL_MAX_WIDTH, EXPANDED_PANEL_MIN_WIDTH } from '../../const/panel-dock';
-import alibabaIconfontUrl from './assets/alibaba-iconfont-dock.woff?inline';
+import {
+  DOCK_COLLAPSED_PANEL_HEIGHT,
+  DOCK_COLLAPSED_PANEL_WIDTH,
+} from '../../const/panel-dock'
+import alibabaIconfontUrl from './assets/alibaba-iconfont-dock.woff?inline'
 
-export const PANEL_SHELL_STYLE_ID = 'xiaochao-vue-panel-shell-style';
+export const PANEL_SHELL_STYLE_ID = 'xiaochao-vue-panel-shell-style'
 
 /** 折叠胶囊的圆角取高度一半，两头是半圆。 */
-const COLLAPSED_PANEL_RADIUS = DOCK_COLLAPSED_PANEL_HEIGHT / 2;
+const COLLAPSED_PANEL_RADIUS = DOCK_COLLAPSED_PANEL_HEIGHT / 2
 
 /**
  * Vue 面板外壳的独立样式。
@@ -64,10 +67,10 @@ html.xiaochao-game-viewport--docked #GameDiv {
   left: var(--xc-panel-left, auto) !important;
   top: var(--xc-panel-top, auto) !important;
   right: var(--xc-panel-right, auto) !important;
-  width: var(--xc-panel-width, ${EXPANDED_PANEL_MAX_WIDTH}px) !important;
+  width: 260px !important;
   height: var(--xc-panel-height, 360px) !important;
-  min-width: var(--xc-panel-min-width, ${EXPANDED_PANEL_MIN_WIDTH}px) !important;
-  max-width: var(--xc-panel-max-width, ${EXPANDED_PANEL_MAX_WIDTH}px) !important;
+  min-width: 260px !important;
+  max-width: 260px !important;
   min-height: var(--xc-panel-min-height, 0px) !important;
   max-height: var(--xc-panel-max-height, none) !important;
   transform: none !important;
@@ -78,8 +81,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
   overflow: hidden;
   color: #f2de9c;
   background: var(--xc-panel-surface);
-  border: 1px solid rgba(164, 152, 125, .5);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .4), 0 3px 12px rgba(0, 0, 0, .3);
+  border: 0;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .3);
   border-radius: 8px;
   clip-path: inset(0 round 8px);
   user-select: none;
@@ -126,8 +129,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xc-frame-header {
   box-sizing: border-box;
   flex: 0 0 auto;
-  height: 28px;
-  min-height: 28px;
+  height: 32px;
+  min-height: 32px;
   padding: 0 4px;
   margin: 0;
   display: flex;
@@ -513,185 +516,6 @@ html.xiaochao-game-viewport--docked #GameDiv {
   outline: 1px solid #d7b66b;
   outline-offset: 3px;
 }
-#createIframe .xiaochao-others-entry__stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-#createIframe .xiaochao-others-entry__footer {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(242, 222, 156, .1);
-}
-#createIframe .xiaochao-others-panel-card {
-  box-sizing: border-box;
-  border: 1px solid rgba(242, 222, 156, .22);
-  border-radius: 8px;
-  background:
-    linear-gradient(145deg, rgba(242, 222, 156, .04), transparent 38%),
-    rgba(22, 20, 18, .82);
-  box-shadow: inset 0 1px rgba(255, 242, 198, .05), 0 2px 8px rgba(0, 0, 0, .14);
-  overflow: hidden;
-}
-#createIframe .xiaochao-others-entry__version-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 6px;
-  align-items: stretch;
-}
-/* 通用入口按钮写在后面，会给这一行补上上下外边距并把最小高度改短。
-   选择器必须盖过那条规则，并用固定高度把两个按钮锁成一样高。
-   左右内边距只留 2px，版本号才能在窄面板里保持一行。 */
-#createIframe .xiaochao-others-entry__version-row > .xiaochao-block-entry {
-  box-sizing: border-box;
-  width: 100%;
-  height: 32px;
-  min-height: 32px;
-  max-height: 32px;
-  margin: 0;
-  padding: 0 2px;
-  align-self: stretch;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  white-space: nowrap;
-  border: 1px solid rgba(242, 222, 156, .32);
-  border-radius: 6px;
-  background: rgba(57, 47, 34, .62);
-  box-shadow: inset 0 1px rgba(255, 242, 198, .05);
-  color: #e6d6a8;
-  font-size: 12px;
-  line-height: 1;
-  overflow: hidden;
-}
-#createIframe .xiaochao-others-entry__version-row > .xiaochao-version-entry {
-  justify-content: flex-start;
-}
-#createIframe .xiaochao-others-entry__version-row > .xiaochao-block-entry span {
-  min-width: 0;
-  white-space: nowrap;
-}
-#createIframe .xiaochao-others-entry__version-row > .xiaochao-block-entry svg {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-#createIframe .xiaochao-others-panel-card--nav {
-  padding: 0;
-  box-sizing: border-box;
-  border: none;
-  box-shadow: none;
-  background: transparent;
-}
-#createIframe .xiaochao-others-entry__nav-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-#createIframe .xiaochao-others-entry__nav-list .xiaochao-block-entry svg {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-#createIframe .xiaochao-others-entry__nav-list .xiaochao-block-entry,
-#createIframe .xiaochao-others-entry__nav-item {
-  width: 100%;
-  min-height: 32px;
-  margin: 0;
-  padding: 0 8px 0 10px;
-  justify-content: flex-start;
-  gap: 8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  font-size: 12px;
-}
-#createIframe .xiaochao-others-entry__nav-list .xiaochao-block-entry::after {
-  content: '›';
-  margin-left: auto;
-  color: rgba(214, 197, 156, .72);
-  font-size: 16px;
-  line-height: 1;
-  font-weight: 700;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__link--author-tip {
-  width: 100%;
-  min-height: 30px;
-  margin: 0;
-  padding: 0 12px;
-  justify-content: center;
-  gap: 8px;
-  border: none;
-  border-radius: 6px;
-  background: rgba(255, 140, 160, .1);
-  box-shadow: none;
-  color: #edb8c1;
-  font-size: 12px;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset,
-#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row {
-  width: 100%;
-  margin: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset {
-  min-height: 26px;
-  padding: 4px 8px;
-  justify-content: center;
-  color: rgba(214, 197, 156, .72);
-  font-size: 11px;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-seckill-entry {
-  margin: 0;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-seckill-entry__trigger {
-  width: 100%;
-  min-height: 32px;
-  margin: 0;
-  padding: 0 10px;
-  justify-content: space-between;
-  border-radius: 6px;
-  border-color: rgba(242, 222, 156, .32);
-  background: rgba(57, 47, 34, .58);
-  box-shadow: inset 0 1px rgba(255, 242, 198, .05);
-  font-size: 12px;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__trigger {
-  width: 100%;
-  min-height: 32px;
-  margin: 0;
-  padding: 0 10px;
-  justify-content: space-between;
-  gap: 8px;
-  border: 1px solid rgba(242, 222, 156, .32);
-  border-radius: 6px;
-  background: rgba(57, 47, 34, .58);
-  box-shadow: inset 0 1px rgba(255, 242, 198, .05);
-  font-size: 12px;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__body {
-  margin-top: 6px;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry {
-  margin: 0;
-}
 #createIframe .xiaochao-settings-grid.xiaochao-display-switch-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px 4px;
@@ -826,20 +650,6 @@ html.xiaochao-game-viewport--docked #GameDiv {
   flex: 0 0 calc(50% - 2px);
   min-width: 0;
   max-width: calc(50% - 2px);
-}
-#createIframe .xiaochao-panel__width-handle {
-  position: absolute;
-  z-index: 2;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 6px;
-  cursor: ew-resize;
-  touch-action: none;
-}
-#createIframe .xiaochao-panel__width-handle:hover,
-#createIframe .xiaochao-panel__width-handle:active {
-  background: rgba(242, 222, 156, .4);
 }
 #createIframe #frame-resize-handle {
   position: absolute;
@@ -1214,236 +1024,13 @@ html.xiaochao-game-viewport--docked #GameDiv {
   max-width: 100%;
   min-width: 0;
 }
-.xiaochao-auto-task-dialog {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-}
-.xiaochao-auto-task-dialog .xiaochao-block-check__box {
-  margin-left: 0;
-}
-.xiaochao-auto-task-dialog .xiaochao-auto-task-row .xiaochao-block-check__hit {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  margin: 0;
-  cursor: pointer;
-}
 .xiaochao-block-dialog .xiaochao-dialog__content {
   padding: 8px 8px 10px;
-}
-.xiaochao-block-dialog .xiaochao-block-group {
-  margin-top: 0;
-}
-.xiaochao-block-dialog .xiaochao-block-group + .xiaochao-block-group {
-  margin-top: 6px;
-}
-.xiaochao-block-dialog .settings-group-title {
-  min-height: 18px;
-  margin-bottom: 2px;
-  padding: 0 2px;
-  gap: 6px;
-}
-.xiaochao-block-dialog .settings-group-title h4 {
-  font-size: 12px;
-  line-height: 1.2;
-}
-/* 皮肤与背景：略小于首页 52×24，比例一致；标题单行省略避免换行。 */
-.xiaochao-block-dialog .xiaochao-display-switch-grid {
-  display: grid;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px 4px;
-  margin: 0;
-  padding: 0;
-}
-.xiaochao-block-dialog .xiaochao-display-switch-grid .xiaochao-block-switch {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-}
-.xiaochao-block-dialog .xiaochao-display-switch-grid .xiaochao-block-switch__label {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  margin: 0 0 2px;
-  padding: 0;
-  overflow: visible;
-  text-align: center;
-  white-space: normal;
-  overflow-wrap: break-word;
-  color: #f2de9c;
-  font-size: 10px;
-  line-height: 1.2;
-}
-.xiaochao-block-dialog .xiaochao-display-switch-grid .xiaochao-block-switch__toggle {
-  width: 46px;
-  height: 22px;
-  margin: 0 auto;
-}
-.xiaochao-block-dialog .xiaochao-display-switch-grid .xiaochao-block-switch__slider::before {
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-}
-.xiaochao-block-dialog .xiaochao-display-switch-grid .xiaochao-block-switch__toggle input:checked + .xiaochao-block-switch__slider::before {
-  transform: translateX(24px);
-}
-.xiaochao-block-dialog .xiaochao-display-switch-grid .xiaochao-block-switch__state {
-  top: 50%;
-  right: 5px;
-  width: auto;
-  height: auto;
-  margin: 0;
-  padding: 0;
-  transform: translateY(-50%);
-  overflow: visible;
-  clip: auto;
-  border: 0;
-  color: rgba(169, 149, 114, .92);
-  font-size: 9px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: .02em;
-  pointer-events: none;
-  text-shadow: 0 1px 1px rgba(0, 0, 0, .28);
-}
-.xiaochao-block-dialog .xiaochao-display-switch-grid .xiaochao-block-switch__toggle input:checked + .xiaochao-block-switch__slider + .xiaochao-block-switch__state {
-  right: auto;
-  left: 5px;
-  color: #2a2010;
-  text-shadow: 0 1px 0 rgba(255, 248, 210, .28);
-}
-/* 皮肤与背景：分组卡片、皮肤两项两列铺满，弱分组标题减轻头重脚轻。 */
-.xiaochao-dialog.xiaochao-skin-background-dialog .xiaochao-dialog__content {
-  padding: 4px 4px 6px;
-}
-.xiaochao-skin-background-dialog .xiaochao-block-group + .xiaochao-block-group {
-  margin-top: 4px;
-}
-.xiaochao-skin-background-dialog .xiaochao-skin-background-group {
-  box-sizing: border-box;
-  padding: 4px 4px 5px;
-  border: 1px solid rgba(242, 222, 156, .14);
-  border-radius: 6px;
-  background: rgba(0, 0, 0, .12);
-}
-.xiaochao-skin-background-dialog .settings-group-title {
-  min-height: 14px;
-  margin-bottom: 2px;
-  padding: 0;
-}
-.xiaochao-skin-background-dialog .settings-group-title h4 {
-  color: #c9c1b1;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-}
-.xiaochao-skin-background-dialog .xiaochao-skin-background-switch-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px 2px;
-}
-.xiaochao-skin-background-dialog .xiaochao-display-switch-grid .xiaochao-block-switch {
-  padding: 0;
-}
-.xiaochao-skin-background-dialog .xiaochao-display-switch-grid .xiaochao-block-switch__label {
-  margin-bottom: 2px;
-  padding: 0;
-  color: rgba(230, 214, 168, .92);
-  font-size: 10px;
-  line-height: 1.25;
-  letter-spacing: 0.02em;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
 }
 /* 屏蔽等块弹窗固定一行三列；与 .xiaochao-block-group__grid 默认列数一致。 */
 .xiaochao-block-dialog .xiaochao-block-group__grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-gap: 8px 4px;
-}
-/* 自动领取同时挂 block-dialog：须用双类选择器压过上面的三列，避免文案挤叠。 */
-.xiaochao-block-dialog.xiaochao-auto-task-dialog .xiaochao-auto-task-claims-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 8px;
-  row-gap: 4px;
-}
-/* 标题栏只保留总开关与关闭钮，不显示「自动领取」标题文案。 */
-.xiaochao-dialog.xiaochao-auto-task-dialog .xiaochao-dialog__header {
-  flex-wrap: nowrap;
-  gap: 6px;
-  padding: 0 4px 0 8px;
-}
-.xiaochao-dialog.xiaochao-auto-task-dialog .xiaochao-dialog__title {
-  display: none;
-}
-.xiaochao-dialog.xiaochao-auto-task-dialog .xiaochao-auto-task-header-switch {
-  flex: 1 1 auto;
-  display: flex;
-  justify-content: flex-end;
-  min-width: 0;
-  margin-right: 2px;
-}
-.xiaochao-dialog.xiaochao-auto-task-dialog .xiaochao-auto-task-header-switch .xiaochao-block-switch__toggle {
-  width: 36px;
-  height: 20px;
-  margin: 0;
-}
-.xiaochao-dialog.xiaochao-auto-task-dialog .xiaochao-auto-task-header-switch .xiaochao-block-switch__slider::before {
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-}
-.xiaochao-dialog.xiaochao-auto-task-dialog .xiaochao-auto-task-header-switch .xiaochao-block-switch__toggle input:checked + .xiaochao-block-switch__slider::before {
-  transform: translateX(16px);
-}
-.xiaochao-dialog.xiaochao-auto-task-dialog .xiaochao-auto-task-header-switch .xiaochao-block-switch__state {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-.xiaochao-block-dialog.xiaochao-auto-task-dialog .xiaochao-block-check {
-  min-width: 0;
-  min-height: 22px;
-}
-.xiaochao-block-dialog.xiaochao-auto-task-dialog .xiaochao-block-check__hit {
-  width: 100%;
-  min-width: 0;
-}
-.xiaochao-block-dialog.xiaochao-auto-task-dialog .xiaochao-block-check__label {
-  flex: 1 1 auto;
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
-  font-size: 11px;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.xiaochao-auto-task-dialog .xiaochao-dialog__content {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  padding: 8px 8px 10px;
-  overflow-x: hidden;
-}
-.xiaochao-dialog.xiaochao-auto-task-dialog {
-  width: 220px;
-  max-width: 220px;
 }
 .xiaochao-block-select-btn {
   box-sizing: border-box;
@@ -1547,26 +1134,12 @@ html.xiaochao-game-viewport--docked #GameDiv {
   color: #2a2010;
   text-shadow: 0 1px 0 rgba(255, 248, 210, .28);
 }
-/* 屏蔽弹窗：分组间距与皮肤/背景弹窗一致。 */
-.xiaochao-block-dialog:not(.xiaochao-auto-task-dialog) .xiaochao-dialog__content {
-  padding: 4px 4px 6px;
-}
-.xiaochao-block-dialog:not(.xiaochao-auto-task-dialog) .xiaochao-block-group {
+/* 块弹窗内分组去掉默认上间距。 */
+.xiaochao-block-dialog .xiaochao-block-group {
   margin-top: 0;
 }
-.xiaochao-block-dialog:not(.xiaochao-auto-task-dialog) .xiaochao-block-group + .xiaochao-block-group {
+.xiaochao-block-dialog .xiaochao-block-group + .xiaochao-block-group {
   margin-top: 8px;
-}
-.xiaochao-block-dialog:not(.xiaochao-auto-task-dialog) .settings-group-title {
-  min-height: 14px;
-  margin-bottom: 2px;
-  padding: 0;
-}
-.xiaochao-block-dialog:not(.xiaochao-auto-task-dialog) .settings-group-title h4 {
-  color: #c9c1b1;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
 }
 .xiaochao-block-switch {
   box-sizing: border-box;
@@ -1819,131 +1392,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-
-/* 其他页：版本、秒杀、外链、赞赏、重置 */
-#createIframe .xiaochao-others-entry__stack .xiaochao-version-entry:hover,
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__version-changelog:hover {
-  border-color: rgba(242, 222, 156, .55);
-  background: linear-gradient(180deg, rgba(215, 182, 107, .18), rgba(57, 47, 34, .72));
-  color: #f2de9c;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-version-entry--update {
-  border-color: rgba(242, 222, 156, .5);
-  background: linear-gradient(180deg, rgba(215, 182, 107, .24), rgba(57, 47, 34, .78));
-  color: #fff1bd;
-  font-weight: 700;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-seckill-entry__trigger:hover {
-  border-color: rgba(242, 222, 156, .65);
-  background: linear-gradient(180deg, rgba(215, 182, 107, .2), rgba(57, 47, 34, .78));
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__trigger:hover {
-  border-color: rgba(242, 222, 156, .65);
-  background: linear-gradient(180deg, rgba(215, 182, 107, .2), rgba(57, 47, 34, .78));
-}
-#createIframe .xiaochao-others-entry__nav-list .xiaochao-block-entry:hover {
-  border-color: rgba(242, 222, 156, .45);
-  background: rgba(57, 47, 34, .82);
-  color: #f2de9c;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__link--author-tip:hover {
-  background: rgba(255, 140, 160, .18);
-  color: #fff0f3;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__link--author-tip svg {
-  width: 14px;
-  height: 14px;
-  fill: #ed98aa;
-  stroke: none;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-others-entry__reset:hover {
-  background: rgba(180, 70, 60, .12);
-  color: #ffb3b3;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row {
-  display: block;
-  min-height: 24px;
-  padding: 2px 4px 0;
-  color: rgba(214, 197, 156, .72);
-  font-size: 11px;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row__value {
-  color: inherit;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  transition: color .15s ease;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row:hover,
-#createIframe .xiaochao-others-entry__stack .xiaochao-game-user-id-row:hover .xiaochao-game-user-id-row__value {
-  color: #ffe3d4;
-}
-#createIframe .xiaochao-others-entry__stack > .xiaochao-others-fold-trigger {
-  width: 100%;
-  min-height: 32px;
-  margin: 0;
-  padding: 0 10px;
-  justify-content: space-between;
-  text-align: left;
-  gap: 6px;
-  border: 1px solid rgba(242, 222, 156, .22);
-  border-radius: 8px;
-  background:
-    linear-gradient(145deg, rgba(242, 222, 156, .04), transparent 38%),
-    rgba(22, 20, 18, .82);
-  box-shadow: inset 0 1px rgba(255, 242, 198, .05);
-  color: #e6d6a8;
-  font-size: 11.5px;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__refresh {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 68px;
-  min-height: 24px;
-  padding: 0 8px;
-  border-color: rgba(242, 222, 156, .28);
-  background: rgba(57, 47, 34, .5);
-  font-size: 10px;
-  font-weight: 700;
-  transition: transform .1s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__refresh:enabled:hover {
-  border-color: rgba(242, 222, 156, .7);
-  background: rgba(148, 114, 50, .4);
-  box-shadow: 0 0 0 2px rgba(242, 222, 156, .08);
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__refresh:enabled:active {
-  transform: translateY(1px) scale(.96);
-  border-color: #f2de9c;
-  background: rgba(191, 149, 67, .48);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, .3);
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__refresh:focus-visible {
-  outline: 2px solid #f2de9c;
-  outline-offset: 2px;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__refresh.is-busy {
-  opacity: .85;
-  border-color: rgba(242, 222, 156, .48);
-  background: rgba(148, 114, 50, .25);
-  cursor: progress;
-}
-#createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__refresh.is-success {
-  border-color: rgba(169, 206, 137, .6);
-  color: #bedca2;
-}
-@media (prefers-reduced-motion: reduce) {
-  #createIframe .xiaochao-others-entry__stack .xiaochao-anniversary-assist-entry__refresh {
-    transition: none;
-  }
-}
+@media (prefers-reduced-motion: reduce) {}
 .xiaochao-anniversary-assist__switch {
   flex: 0 0 auto;
 }
@@ -1995,45 +1444,281 @@ html.xiaochao-game-viewport--docked #GameDiv {
 .xiaochao-anniversary-assist__summary--error strong {
   color: #ffe3d4;
 }
-/* 自动领取领取项不用 block-group__grid，单独两列写在文件末尾以免被三列规则盖住。 */
-.xiaochao-auto-task-claims-grid {
-  display: grid;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 8px;
-  row-gap: 4px;
+#createIframe .xiaochao-panel__tabs .xc-main-tab {
+  height: 32px;
+  min-height: 32px;
+  font-size: 13px;
+  letter-spacing: 1px;
 }
-`;
+#createIframe .xiaochao-settings-pane {
+  padding: 2px 10px 14px;
+  box-sizing: border-box;
+}
+#createIframe .xiaochao-pane-heading {
+  margin: 16px 2px 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #d6c59c;
+  font: 600 13px/1.4 var(--xc-font-ui);
+}
+#createIframe .xiaochao-settings-pane > .xiaochao-pane-heading:first-child {
+  margin-top: 8px;
+}
+#createIframe .xiaochao-settings-pane > .xiaochao-settings-section {
+  margin: 0 0 4px;
+  border: 1px solid rgba(242, 222, 156, .22);
+  border-radius: 8px;
+  background: rgba(22, 20, 18, .82);
+}
+#createIframe .xiaochao-settings-pane > .xiaochao-shanhetu-section {
+  margin-top: 12px;
+}
+#createIframe .xiaochao-settings-pane .xiaochao-shanhetu-section .xiaochao-settings-section__header {
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 0;
+  border-bottom: 1px solid rgba(242, 222, 156, .1);
+  background: transparent;
+}
+#createIframe .xiaochao-settings-pane .xiaochao-shanhetu-section .xiaochao-settings-section__body {
+  border: 0;
+  background: transparent;
+}
+#createIframe .xiaochao-settings-pane .xiaochao-game-assist-section {
+  margin-top: 0;
+}
+#createIframe .xiaochao-settings-pane .xiaochao-quick-tools {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#createIframe .xiaochao-settings-pane .xiaochao-quick-tools .xiaochao-settings-section {
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+#createIframe .xiaochao-settings-pane .xiaochao-quick-tools .xiaochao-block-entry {
+  min-height: 46px;
+  padding: 3px 4px;
+  gap: 2px;
+  border: 1px solid rgba(242, 222, 156, .32);
+  border-radius: 6px;
+  background: linear-gradient(#302a21, #231f1a);
+  color: #efd897;
+  font-size: 12px;
+}
+#createIframe .xiaochao-others-entry > .xiaochao-others-entry__link--author-tip {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  margin: 4px 0 0;
+  padding: 0 10px;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  border: 1px solid rgba(237, 152, 170, .24);
+  border-radius: 6px;
+  background: rgba(255, 140, 160, .08);
+  box-shadow: none;
+  color: #d9b3b9;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+#createIframe .xiaochao-others-entry > .xiaochao-others-entry__link--author-tip:hover {
+  border-color: rgba(237, 152, 170, .42);
+  background: rgba(255, 140, 160, .14);
+  color: #f2ced4;
+}
+#createIframe .xiaochao-others-entry > .xiaochao-others-entry__link--author-tip svg {
+  width: 14px;
+  height: 14px;
+  fill: #d99aa6;
+  stroke: none;
+}
+/* 块设置弹窗：无 Tab 平铺，分组卡片与网格样式在组件 scoped 内。 */
+.xiaochao-dialog.xiaochao-block-dialog .xiaochao-dialog__header {
+  min-height: 40px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid rgba(242, 222, 156, .14);
+  background: #211e1a;
+}
+.xiaochao-dialog.xiaochao-block-dialog .xiaochao-dialog__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f2de9c;
+}
+.xiaochao-dialog.xiaochao-block-dialog .xiaochao-dialog__content {
+  padding: 8px 10px 12px;
+  background: #23201d;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.xiaochao-dialog.xiaochao-block-dialog .xiaochao-dialog__content::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+/* 其他页：版本、更多统一用与挂机卡一致的行列表卡片。 */
+#createIframe .xiaochao-others-entry .xiaochao-others-card {
+  margin: 0 0 8px;
+  border: 1px solid rgba(242, 222, 156, .22);
+  border-radius: 8px;
+  background: rgba(22, 20, 18, .82);
+  box-shadow: inset 0 1px rgba(255, 242, 198, .05);
+  overflow: hidden;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__header {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(242, 222, 156, .1);
+  box-sizing: border-box;
+  color: #f2de9c;
+  font-size: 12px;
+  font-weight: 700;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__body {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 10px;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__body > .xiaochao-block-entry,
+#createIframe .xiaochao-others-entry .xiaochao-others-card .xiaochao-seckill-entry__trigger {
+  width: 100%;
+  min-height: 34px;
+  height: auto;
+  margin: 0;
+  padding: 0 2px;
+  justify-content: flex-start;
+  gap: 8px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #e6d6a8;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__body > .xiaochao-block-entry:hover,
+#createIframe .xiaochao-others-entry .xiaochao-others-card .xiaochao-seckill-entry__trigger:hover {
+  border: 0;
+  background: rgba(242, 222, 156, .05);
+  color: #f2de9c;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card .xiaochao-block-entry svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#createIframe .xiaochao-others-entry .xc-silent__state {
+  margin-left: auto;
+  color: rgba(214, 197, 156, .72);
+  font-size: 11px;
+}
+#createIframe .xiaochao-others-entry .xc-silent__state.on {
+  color: #f2de9c;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-row--chevron::after {
+  content: '›';
+  margin-left: auto;
+  color: rgba(214, 197, 156, .55);
+  font-size: 14px;
+  line-height: 1;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__body > * + * {
+  border-top: 1px solid rgba(242, 222, 156, .1);
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: 2px 10px 0;
+  padding: 8px 0 10px;
+  border-top: 1px solid rgba(242, 222, 156, .12);
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__footer .xiaochao-game-user-id-row {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  width: auto;
+  min-width: 0;
+  min-height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: rgba(214, 197, 156, .78);
+  font-size: 11px;
+  text-align: left;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card__footer .xiaochao-game-user-id-row:hover {
+  border: 0;
+  background: transparent;
+  color: #f2de9c;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card .xiaochao-others-card__reset-row {
+  color: #d9907e;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-card .xiaochao-others-card__reset-row:hover {
+  color: #f0b3a4;
+}
+`
 
-export const PANEL_SHELL_CSS = PANEL_SHELL_CSS_SOURCE;
+export const PANEL_SHELL_CSS = PANEL_SHELL_CSS_SOURCE
 
-const styleOwnerCounts = new WeakMap<Element, number>();
+const styleOwnerCounts = new WeakMap<Element, number>()
 
 /** 安装一次面板样式，并返回可供生命周期注册的清理函数。 */
 /** 将面板壳 CSS 注入 document；重复调用复用同一 style 节点。返回移除函数。 */
-export function installPanelShellStyles(documentObject: Document = document): () => void {
-  let styleElement = documentObject.getElementById(PANEL_SHELL_STYLE_ID);
+export function installPanelShellStyles(
+  documentObject: Document = document,
+): () => void {
+  let styleElement = documentObject.getElementById(PANEL_SHELL_STYLE_ID)
   if (!styleElement) {
-    styleElement = documentObject.createElement('style');
-    styleElement.id = PANEL_SHELL_STYLE_ID;
-    styleElement.textContent = PANEL_SHELL_CSS;
-    (documentObject.head || documentObject.documentElement).appendChild(styleElement);
+    styleElement = documentObject.createElement('style')
+    styleElement.id = PANEL_SHELL_STYLE_ID
+    styleElement.textContent = PANEL_SHELL_CSS
+    ;(documentObject.head || documentObject.documentElement).appendChild(
+      styleElement,
+    )
   } else {
-    styleElement.textContent = PANEL_SHELL_CSS;
+    styleElement.textContent = PANEL_SHELL_CSS
   }
-  styleOwnerCounts.set(styleElement, (styleOwnerCounts.get(styleElement) || 0) + 1);
-  let disposed = false;
+  styleOwnerCounts.set(
+    styleElement,
+    (styleOwnerCounts.get(styleElement) || 0) + 1,
+  )
+  let disposed = false
   return () => {
-    if (disposed || !styleElement) return;
-    disposed = true;
-    const remaining = (styleOwnerCounts.get(styleElement) || 1) - 1;
+    if (disposed || !styleElement) return
+    disposed = true
+    const remaining = (styleOwnerCounts.get(styleElement) || 1) - 1
     if (remaining <= 0) {
-      styleOwnerCounts.delete(styleElement);
-      styleElement.remove();
-      return;
+      styleOwnerCounts.delete(styleElement)
+      styleElement.remove()
+      return
     }
-    styleOwnerCounts.set(styleElement, remaining);
-  };
+    styleOwnerCounts.set(styleElement, remaining)
+  }
 }

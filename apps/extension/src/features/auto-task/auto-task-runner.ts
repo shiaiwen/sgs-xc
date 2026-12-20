@@ -75,7 +75,6 @@ export interface AutoTaskOptions {
   skipHuanLeDou: boolean;
   skipFreeBless: boolean;
   skipFreeTreasureFlip: boolean;
-  skipHiddenRewards: boolean;
 }
 
 export interface AutoTaskRunnerDeps {
@@ -309,7 +308,6 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
     const options = deps.options();
     return {
       skipTavern: options.skipTavern,
-      skipHiddenRewards: options.skipHiddenRewards,
       skipDiJiaQuan: options.skipDiJiaQuan,
       skipHuanLeDou: options.skipHuanLeDou,
       taskIds: deps.configData()?.taskIds ?? null,
@@ -1968,7 +1966,7 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
       );
     };
     const onReward = (id: unknown) => {
-      const cardId = Number(id);
+      const cardId = Number(Array.isArray(id) ? id[0] : id);
       const day = pending.get(cardId);
       if (day && day === beijingDate(Date.now())) claims.markClaimedToday(`newPrivilege:daily:${cardId}`);
       pending.delete(cardId);
@@ -1977,6 +1975,23 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
     call(cardManager, 'on', 'UPDATE_NEW_PRIVILEGE_CARD_DATA', cardManager, onData);
     call(cardManager, 'on', 'UPDATE_NEW_PRIVILEGE_CARD_DAILY_REWARD', cardManager, onReward);
     call(cardManager, 'on', 'UPDATE_NEW_PRIVILEGE_CARD_ACTIVATE', cardManager, onActivate);
+  }
+
+  let newPrivilegeManagerCache: UnknownRecord | null = null;
+  function newPrivilegeManager(): UnknownRecord | null {
+    if (newPrivilegeManagerCache) return newPrivilegeManagerCache;
+    // 管理器类名在包里被混淆，监听键查找失败时按公开方法特征兜底定位。
+    const found =
+      manager('NewPrivilegeCardManager') ??
+      locator.findManagerByPredicate(
+        (item) =>
+          typeof item.SendNewPrivilegeCardDailyRewardReq === 'function' &&
+          typeof item.SendNewPrivilegeCardDataReq === 'function' &&
+          typeof item.IsCardActive === 'function' &&
+          typeof item.IsClaimedToday === 'function',
+      );
+    if (found) newPrivilegeManagerCache = found;
+    return found ?? null;
   }
 
   function hasPendingNewPrivilegeClaim(): boolean {
@@ -1994,7 +2009,7 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
     NEW_PRIVILEGE_RETRY_DELAYS.forEach((wait) => {
       tasks.later(() => {
         if (!active()) return;
-        claimNewPrivilegeCards(manager('NewPrivilegeCardManager'));
+        claimNewPrivilegeCards();
       }, wait);
     });
     tasks.later(() => {
@@ -2003,9 +2018,10 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
   }
 
   function claimNewPrivilegeCards(
-    cardManager: UnknownRecord | null,
+    cardManagerArg?: UnknownRecord | null,
     opts?: { skipSync?: boolean }
   ): void {
+    const cardManager = cardManagerArg ?? newPrivilegeManager();
     if (!cardManager) return;
     bindNewPrivilege(cardManager);
     if (!opts?.skipSync) {
@@ -2021,7 +2037,7 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
       try {
         if ((card.type !== 1 && card.type !== 2) || card.open !== 1) continue;
         const claimKey = `newPrivilege:daily:${card.id}`;
-        if (claims.claimedToday(claimKey)) continue;
+        if (claims.claimedToday(claimKey) || pending?.has(card.id)) continue;
         if (!call(cardManager, 'IsCardActive', card.id) || call(cardManager, 'IsClaimedToday', card.id)) continue;
         if (!card.rewards.length) continue;
         const rewardItems = card.rewards.map((reward) => ({ ItemID: reward.itemId, ItemNum: reward.itemNum }));
@@ -2029,6 +2045,9 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
         if (options.skipSignTrialCard && card.rewards.some((reward) => rewardLooksLikeGeneral(goodsType(reward.itemId)))) continue;
         claims.throttled(`newPrivilege:${card.id}`, () => {
           pending?.set(card.id, beijingDate(Date.now()));
+          // 服务器拒绝或回包丢失时 6 秒后释放，允许后续重试；正常回包在 onReward 中提前清除。
+          tasks.later(() => pending?.delete(card.id), 6000);
+          console.info('[自动领取] 发送周月卡每日奖励请求:', card.id);
           const sent = call(cardManager, 'SendNewPrivilegeCardDailyRewardReq', card.id);
           if (sent === false) pending?.delete(card.id);
           return sent;
@@ -2041,7 +2060,7 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
 
   function runClaimNewPrivilegeCards(): void {
     if (!active()) return;
-    claimNewPrivilegeCards(manager('NewPrivilegeCardManager'));
+    claimNewPrivilegeCards();
     scheduleNewPrivilegeRetries();
   }
 
@@ -2548,9 +2567,6 @@ export function createAutoTaskRunner(deps: AutoTaskRunnerDeps): AutoTaskRunner {
         return;
       case 'autoTask.skipFreeTreasureFlip':
         runStep('翻翻乐', claimFreeTreasureFlip);
-        return;
-      case 'autoTask.skipHiddenRewards':
-        runStep('任务', claimTasks);
         return;
       default:
         return;

@@ -14,21 +14,55 @@ export function identityRelation(selfFigure: unknown, targetFigure: unknown): Au
   return myCamp === theirCamp ? 'ally' : 'enemy';
 }
 
+function innerSeat(seat: UnknownRecord): UnknownRecord {
+  return (seat.seat ?? seat.Seat) as UnknownRecord ?? seat;
+}
+
 function seatIndex(seat: UnknownRecord): number {
-  return Number(seat.Index ?? seat.SeatID ?? seat.seatID ?? seat.SeatId ?? seat.seatId ?? NaN);
+  const inner = innerSeat(seat);
+  return Number(
+    inner.Index ?? inner.SeatID ?? inner.seatID ?? inner.SeatId ?? inner.seatId
+      ?? seat.Index ?? seat.SeatID ?? seat.seatID ?? seat.SeatId ?? seat.seatId ?? NaN,
+  );
+}
+
+function firstValidFigure(...values: unknown[]): number {
+  for (const value of values) {
+    const num = Number(value);
+    if (Number.isInteger(num) && num >= 1 && num <= 4) return num;
+  }
+  return NaN;
+}
+
+/** 牌局身份优先读 seatUi.figureManager.Figure；0 是未同步占位，继续查座位本体与 WaitInfo。 */
+function seatFigureValue(seat: UnknownRecord): number {
+  const inner = innerSeat(seat);
+  const figureManager = (seat.figureManager ?? seat.FigureManager
+    ?? inner.figureManager ?? inner.FigureManager) as UnknownRecord | undefined;
+  const info = (seat.WaitInfo ?? seat.waitInfo ?? inner.WaitInfo ?? inner.waitInfo) as UnknownRecord | undefined;
+  const proto = (seat.ProtoObj ?? inner.ProtoObj) as UnknownRecord | undefined;
+  return firstValidFigure(
+    figureManager?.Figure ?? figureManager?.figure,
+    inner.Figure ?? inner.figure,
+    seat.Figure ?? seat.figure,
+    info?.Figure ?? info?.figure,
+    proto?.Figure ?? proto?.figure,
+  );
+}
+
+/** 读取座位 UI 或底层座位上的已亮身份值（1 主公、2 忠臣、3 反贼、4 内奸）。 */
+export function seatIdentityFigure(seatUi: unknown): number {
+  const value = seatFigureValue((seatUi as UnknownRecord | null) ?? {});
+  return Number.isFinite(value) ? value : 0;
 }
 
 /**
- * 解析选目标时的三态关系。
- * 身份局先按已亮身份保守判断，避免游戏原生把反贼与内奸合并后误送关键技能；
- * 其它模式只把游戏明确判为友方的座位当队友，其余仍保持未知。
+ * 自动挂机只跑身份演武（自选身份、全员明牌），直接按已亮身份判断敌我；
+ * 身份字段尚未同步到时保留 unknown，不猜阵营。
  */
 export function relationFromContext(input: {
-  context?: UnknownRecord | null;
   selfSeat?: UnknownRecord | null;
   targetSeat?: UnknownRecord | null;
-  identityMode?: boolean;
-  countryWarMode?: boolean;
 }): AutoBotRelation {
   const selfSeat = input.selfSeat;
   const targetSeat = input.targetSeat;
@@ -37,30 +71,6 @@ export function relationFromContext(input: {
   const mine = seatIndex(selfSeat);
   const other = seatIndex(targetSeat);
   if (Number.isFinite(mine) && mine === other) return 'ally';
-  if (input.identityMode) {
-    return identityRelation(
-      selfSeat.Figure ?? selfSeat.figure,
-      targetSeat.Figure ?? targetSeat.figure
-    );
-  }
-  if (input.countryWarMode) {
-    const myCountry = Number(selfSeat.Country ?? selfSeat.country ?? 0);
-    const otherCountry = Number(targetSeat.Country ?? targetSeat.country ?? 0);
-    if (myCountry > 0 && otherCountry > 0) return myCountry === otherCountry ? 'ally' : 'enemy';
-    return 'unknown';
-  }
-  const context = input.context;
-  if (context && Number.isInteger(other) && other >= 0) {
-    for (const method of ['IsFriend', 'IsFriendInFigure']) {
-      const resolver = context[method];
-      if (typeof resolver !== 'function') continue;
-      try {
-        if (resolver.call(context, other) === true) return 'ally';
-      } catch {
-        // 不同玩法的友方接口参数不一致时，保留未知，不猜阵营。
-      }
-    }
-  }
-  return 'unknown';
+  return identityRelation(seatFigureValue(selfSeat), seatFigureValue(targetSeat));
 }
 

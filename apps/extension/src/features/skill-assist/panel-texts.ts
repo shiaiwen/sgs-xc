@@ -26,7 +26,7 @@ export function formatShuangxiong(cards: readonly CardColor[]): string {
  */
 export function formatCaojinyu(cards: readonly CardColor[]): string {
   const { red, black } = countRedBlack(cards);
-  return `红 ${red}　黑 ${black}`;
+  return `红 ${red}\u3000黑 ${black}`
 }
 
 type CardColor = { suit: string; redBlack?: number };

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /** 标题栏回合阶段与出杀计数展示。 */
 import { onBeforeUnmount, ref } from 'vue';
+import HourglassIcon from '../icons/HourglassIcon.vue';
+import SwordIcon from '../icons/SwordIcon.vue';
 import {
   formatPhase,
   formatShaRemaining,
@@ -33,18 +35,14 @@ onBeforeUnmount(stop);
     </template>
     <template v-else>
       <span class="xc-turn-status__item" title="当前阶段">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M5 22h14M5 2h14M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" />
-        </svg>
+        <HourglassIcon />
         {{ formatPhase(snapshot.phase) }}
       </span>
       <span
         class="xc-turn-status__item xc-turn-status__item--sha"
         title="当前行动角色本回合剩余出杀次数"
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m11 19-6-6M5 21l-2-2M8 16l-4 4M9.5 17.5 21 6V3h-3L6.5 14.5" />
-        </svg>
+        <SwordIcon />
         剩余：{{ formatShaRemaining(snapshot.shaRemaining) }}
       </span>
     </template>

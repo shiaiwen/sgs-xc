@@ -601,13 +601,20 @@ export function selectFirstActivatedCard(
     }
   }
   const activated = container.activatedCardtems;
-  const first = (Array.isArray(activated) ? activated : [])
-    .find((item) => !!isActivated(item) && (!isAllowed || isAllowed(item)));
+  const isPlayable = (item: unknown): boolean =>
+    isActivated(item) === true && isRecordVisible(item) && (!isAllowed || isAllowed(item));
+  const first =
+    (Array.isArray(activated) ? activated : []).find(isPlayable) ??
+    readCardUis(container).find(isPlayable);
   if (!first) return null;
   const record = asRecord(first);
-  if (!record || typeof record.setSelected !== 'function') return null;
+  if (!record) return null;
   try {
-    (record.setSelected as (value: boolean) => void)(true);
+    if (typeof record.setSelected === 'function') {
+      (record.setSelected as (value: boolean) => void).call(record, true);
+    } else if (!clickCardUiNative(record)) {
+      return null;
+    }
   } catch {
     return null;
   }

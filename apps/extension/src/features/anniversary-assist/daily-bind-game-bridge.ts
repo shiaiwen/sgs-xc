@@ -14,7 +14,11 @@ type UnknownRecord = Record<string, unknown>;
 /** 只读管理器方法允许缺失或抛错，缺失值不能冒充计数零。 */
 export function readDailyBindValue<T>(manager: UnknownRecord | null, method: string, ...args: unknown[]): T | undefined {
   if (typeof manager?.[method] !== 'function') return undefined;
-  try { return (manager[method] as Function).apply(manager, args) as T; } catch { return undefined; }
+  try {
+    return manager[method](...args) as T
+  } catch {
+    return undefined
+  }
 }
 
 /** Laya 管理器布尔值常为 0/1，不能只用 === true。 */
@@ -36,11 +40,19 @@ export function waitForDailyBindEvent(
   return new Promise((resolve) => {
     const owner = {};
     let settled = false;
-    let timer: number | undefined;
     const finish = (value: unknown) => {
       if (settled) return;
       settled = true;
-      try { (manager.off as Function).call(manager, event, owner, onEvent); } catch { /* 场景已释放时仍要清理自己的计时器。 */ }
+      try {
+        ;(manager.off as (...args: unknown[]) => void).call(
+          manager,
+          event,
+          owner,
+          onEvent,
+        )
+      } catch {
+        /* 场景已释放时仍要清理自己的计时器。 */
+      }
       if (timer !== undefined) globalObject.clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       resolve(value);
@@ -53,9 +65,18 @@ export function waitForDailyBindEvent(
       } catch { finish(null); }
     };
     const onAbort = () => finish(null);
-    try { (manager.on as Function).call(manager, event, owner, onEvent); }
-    catch { finish(null); return; }
-    timer = globalObject.setTimeout(() => finish(null), timeoutMs);
+    const timer = globalObject.setTimeout(() => finish(null), timeoutMs)
+    try {
+      ;(manager.on as (...args: unknown[]) => void).call(
+        manager,
+        event,
+        owner,
+        onEvent,
+      )
+    } catch {
+      finish(null)
+      return
+    }
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) { finish(null); return; }
     try { trigger(); } catch { finish(null); }
@@ -101,10 +122,19 @@ export async function ensureDailyBindConfigReady(
   if (!manager || signal?.aborted) return false;
   if (readDailyBindBool(manager, 'IsBatchConfigLoaded')) return true;
   if (typeof manager.RequestConfig !== 'function') return false;
-  await waitForDailyBindEvent(manager, 'CONFIG_CHANGE',
-    (batchId) => batchId === ANNIVERSARY_CONFIG_BATCH_ID ? true : undefined,
-    () => (manager.RequestConfig as Function).call(manager, ANNIVERSARY_CONFIG_BATCH_ID),
-    ANNIVERSARY_BIND_WAIT_MS, globalObject, signal);
+  await waitForDailyBindEvent(
+    manager,
+    'CONFIG_CHANGE',
+    (batchId) => (batchId === ANNIVERSARY_CONFIG_BATCH_ID ? true : undefined),
+    () =>
+      (manager.RequestConfig as (...args: unknown[]) => void).call(
+        manager,
+        ANNIVERSARY_CONFIG_BATCH_ID,
+      ),
+    ANNIVERSARY_BIND_WAIT_MS,
+    globalObject,
+    signal,
+  )
   return !signal?.aborted && readDailyBindBool(manager, 'IsBatchConfigLoaded');
 }
 
@@ -122,17 +152,35 @@ export async function ensureAnniversaryAssistActivityReady(
   if (isAnniversaryAssistActivityOpen(manager)) return true;
   const actId = ANNIVERSARY_ASSIST_ACT_ID;
   if (typeof manager.RequestProgress === 'function') {
-    await waitForDailyBindEvent(manager, 'PROGRESS_CHANGE',
-      (value) => value === actId ? true : undefined,
-      () => (manager.RequestProgress as Function).call(manager, actId),
-      ANNIVERSARY_PROGRESS_WAIT_MS, globalObject, signal);
+    await waitForDailyBindEvent(
+      manager,
+      'PROGRESS_CHANGE',
+      (value) => (value === actId ? true : undefined),
+      () =>
+        (manager.RequestProgress as (...args: unknown[]) => void).call(
+          manager,
+          actId,
+        ),
+      ANNIVERSARY_PROGRESS_WAIT_MS,
+      globalObject,
+      signal,
+    )
   }
   if (!signal?.aborted && isAnniversaryAssistActivityOpen(manager)) return true;
   if (!readDailyBindValue<UnknownRecord>(manager, 'GetConfig', actId) && typeof manager.RequestConfig === 'function') {
-    await waitForDailyBindEvent(manager, 'CONFIG_CHANGE',
-      (batchId) => batchId === ANNIVERSARY_CONFIG_BATCH_ID ? true : undefined,
-      () => (manager.RequestConfig as Function).call(manager, ANNIVERSARY_CONFIG_BATCH_ID),
-      ANNIVERSARY_BIND_WAIT_MS, globalObject, signal);
+    await waitForDailyBindEvent(
+      manager,
+      'CONFIG_CHANGE',
+      (batchId) => (batchId === ANNIVERSARY_CONFIG_BATCH_ID ? true : undefined),
+      () =>
+        (manager.RequestConfig as (...args: unknown[]) => void).call(
+          manager,
+          ANNIVERSARY_CONFIG_BATCH_ID,
+        ),
+      ANNIVERSARY_BIND_WAIT_MS,
+      globalObject,
+      signal,
+    )
   }
   return !signal?.aborted && isAnniversaryAssistActivityOpen(manager);
 }
@@ -181,8 +229,21 @@ export async function ensureDailyBindReadyReport(
   if (!isAnniversaryAssistActivityOpen(manager)) return null;
   const actId = ANNIVERSARY_ASSIST_ACT_ID;
   if (refreshProgress && typeof manager.RequestProgress === 'function') {
-    const refreshed = await waitForDailyBindEvent(manager, 'PROGRESS_CHANGE', (value) => value === actId ? true : undefined,
-      () => { if (guard()) (manager.RequestProgress as Function).call(manager, actId); }, ANNIVERSARY_BIND_WAIT_MS, globalObject, signal);
+    const refreshed = await waitForDailyBindEvent(
+      manager,
+      'PROGRESS_CHANGE',
+      (value) => (value === actId ? true : undefined),
+      () => {
+        if (guard())
+          (manager.RequestProgress as (...args: unknown[]) => void).call(
+            manager,
+            actId,
+          )
+      },
+      ANNIVERSARY_BIND_WAIT_MS,
+      globalObject,
+      signal,
+    )
     if (refreshed !== true || signal?.aborted || !guard()) return null;
   }
   if (!progressCounts(manager) && readDailyBindValue(manager, 'GetDailyResetTime', actId) === 0) {
@@ -192,15 +253,41 @@ export async function ensureDailyBindReadyReport(
   if (signal?.aborted || !guard()) return null;
   if (!progressCounts(manager)) {
     if (typeof manager.RequestProgress !== 'function') return null;
-    await waitForDailyBindEvent(manager, 'PROGRESS_CHANGE', (value) => value === actId ? true : undefined,
-      () => { if (guard()) (manager.RequestProgress as Function).call(manager, actId); }, ANNIVERSARY_BIND_WAIT_MS, globalObject, signal);
+    await waitForDailyBindEvent(
+      manager,
+      'PROGRESS_CHANGE',
+      (value) => (value === actId ? true : undefined),
+      () => {
+        if (guard())
+          (manager.RequestProgress as (...args: unknown[]) => void).call(
+            manager,
+            actId,
+          )
+      },
+      ANNIVERSARY_BIND_WAIT_MS,
+      globalObject,
+      signal,
+    )
   }
   if (signal?.aborted || !guard() || !progressCounts(manager)) return null;
   const code = readDailyBindValue<string>(manager, 'GetCode', actId);
   if (typeof code !== 'string' || !ANNIVERSARY_ASSIST_INVITE_CODE_PATTERN.test(code)) {
     if (typeof manager.RequestCode !== 'function') return null;
-    await waitForDailyBindEvent(manager, 'CODE_CHANGE', (value) => value === actId ? true : undefined,
-      () => { if (guard()) (manager.RequestCode as Function).call(manager, actId); }, ANNIVERSARY_BIND_WAIT_MS, globalObject, signal);
+    await waitForDailyBindEvent(
+      manager,
+      'CODE_CHANGE',
+      (value) => (value === actId ? true : undefined),
+      () => {
+        if (guard())
+          (manager.RequestCode as (...args: unknown[]) => void).call(
+            manager,
+            actId,
+          )
+      },
+      ANNIVERSARY_BIND_WAIT_MS,
+      globalObject,
+      signal,
+    )
   }
   return signal?.aborted || !guard() ? null : readDailyBindProgress(manager);
 }
@@ -247,7 +334,11 @@ export async function requestDailyBind(
         || !readDailyBindProgress(manager)?.canBind) throw new Error('绑定前复核未通过');
       attemptedAt = Date.now();
       sent = true;
-      (manager.RequestBind as Function).call(manager, ANNIVERSARY_ASSIST_ACT_ID, inviteCode);
+      ;(manager.RequestBind as (...args: unknown[]) => void).call(
+        manager,
+        ANNIVERSARY_ASSIST_ACT_ID,
+        inviteCode,
+      )
     }, ANNIVERSARY_BIND_WAIT_MS, globalObject, signal);
   return { sent, result: typeof result === 'number' ? result : null, attemptedAt };
 }

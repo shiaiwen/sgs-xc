@@ -1,128 +1,144 @@
 <script setup lang="ts">
 /** 常规页牌局记录区块：本回合弃牌、牌堆两端已知牌与本家手牌。 */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { XiaochaoConfigStore } from '../../config/config-store.ts';
-import type { DeckRecordStore } from '../../features/deck-record/deck-record-store.ts';
-import { readSelfHandCardIds } from '../../features/deck-record/self-hand-cards.ts';
-import { DECK_RECORD_SYNC_MS } from '../../const/poll-intervals.ts';
-import { isDianweiArmCardName, type GameCardCatalog } from '../../features/cards/game-card-catalog.ts';
-import ShoupaiCardFace from './ShoupaiCardFace.vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type { XiaochaoConfigStore } from '../../config/config-store.ts'
+import type { DeckRecordStore } from '../../features/deck-record/deck-record-store.ts'
+import { readSelfHandCardIds } from '../../features/deck-record/self-hand-cards.ts'
+import { DECK_RECORD_SYNC_MS } from '../../const/poll-intervals.ts'
+import {
+  isDianweiArmCardName,
+  type GameCardCatalog,
+} from '../../features/cards/game-card-catalog.ts'
+import ShoupaiCardFace from './ShoupaiCardFace.vue'
 
 const props = defineProps<{
-  configStore: XiaochaoConfigStore;
-  deckRecordStore: DeckRecordStore;
-  gameCardCatalog: GameCardCatalog;
-}>();
+  configStore: XiaochaoConfigStore
+  deckRecordStore: DeckRecordStore
+  gameCardCatalog: GameCardCatalog
+}>()
 
-const snapshot = ref(props.deckRecordStore.getSnapshot());
-const selfHandCardIds = ref<number[]>([]);
-const enabled = ref(props.configStore.get('display.deckRecordEnabled'));
-const sortMode = ref(props.configStore.get('display.discardSortMode'));
+const snapshot = ref(props.deckRecordStore.getSnapshot())
+const selfHandCardIds = ref<number[]>([])
+const enabled = ref(props.configStore.get('display.deckRecordEnabled'))
+const sortMode = ref(props.configStore.get('display.discardSortMode'))
 const stopStore = props.deckRecordStore.subscribe((nextSnapshot) => {
-  snapshot.value = nextSnapshot;
-});
+  snapshot.value = nextSnapshot
+})
 const stopConfig = props.configStore.subscribe(
   'display.deckRecordEnabled',
   ({ value }) => {
-    enabled.value = value;
-    syncSelfHandCards();
-  }
-);
+    enabled.value = value
+    syncSelfHandCards()
+  },
+)
 const stopSortConfig = props.configStore.subscribe(
   'display.discardSortMode',
   ({ value }) => {
-    sortMode.value = value;
-  }
-);
-let selfHandTimer: ReturnType<typeof setInterval> | null = null;
+    sortMode.value = value
+  },
+)
+let selfHandTimer: ReturnType<typeof setInterval> | null = null
 
 function syncSelfHandCards(): void {
   if (!enabled.value) {
-    selfHandCardIds.value = [];
-    return;
+    selfHandCardIds.value = []
+    return
   }
-  selfHandCardIds.value = readSelfHandCardIds();
+  selfHandCardIds.value = readSelfHandCardIds()
 }
 
 onMounted(() => {
-  syncSelfHandCards();
-  selfHandTimer = setInterval(syncSelfHandCards, DECK_RECORD_SYNC_MS);
-});
+  syncSelfHandCards()
+  selfHandTimer = setInterval(syncSelfHandCards, DECK_RECORD_SYNC_MS)
+})
 
 onBeforeUnmount(() => {
-  stopStore();
-  stopConfig();
-  stopSortConfig();
-  if (selfHandTimer) clearInterval(selfHandTimer);
-});
+  stopStore()
+  stopConfig()
+  stopSortConfig()
+  if (selfHandTimer) clearInterval(selfHandTimer)
+})
 
 const currentTurnDiscardCards = computed(() =>
-  sortCards(snapshot.value.currentTurnDiscardCardIds)
-);
+  sortCards(snapshot.value.currentTurnDiscardCardIds),
+)
 const visibleSelfHandCardIds = computed(() =>
   selfHandCardIds.value.filter(
-    (cardId) => cardId > 0 && !isDianweiArmCardName(props.gameCardCatalog.resolve(cardId).name)
-  )
-);
+    (cardId) =>
+      cardId > 0 &&
+      !isDianweiArmCardName(props.gameCardCatalog.resolve(cardId).name),
+  ),
+)
 
 const pileGroups = computed(() => [
-  { id: 'top', title: '牌堆顶', cardIds: knownPileCards(snapshot.value.deckTopCardIds) },
-  { id: 'bottom', title: '牌堆底', cardIds: knownPileCards(snapshot.value.deckBottomCardIds) },
-]);
-const discardTitle = computed(() =>
-  `本回合弃牌 · ${sortModeLabels[sortMode.value] ?? sortModeLabels[sortModes[0]]}`
-);
+  {
+    id: 'top',
+    title: '牌堆顶',
+    cardIds: knownPileCards(snapshot.value.deckTopCardIds),
+  },
+  {
+    id: 'bottom',
+    title: '牌堆底',
+    cardIds: knownPileCards(snapshot.value.deckBottomCardIds),
+  },
+])
+const discardTitle = computed(
+  () =>
+    `本回合弃牌 · ${sortModeLabels[sortMode.value] ?? sortModeLabels[sortModes[0]]}`,
+)
 const sortModeLabels = {
   'suit-type-number': '花色→类型→点数',
   'type-suit-number': '类型→花色→点数',
   'number-suit-type': '点数→花色→类型',
-} as const;
+} as const
 const sortModes = Object.keys(sortModeLabels) as Array<
   keyof typeof sortModeLabels
->;
+>
 
 function cycleSortMode(): void {
-  const currentIndex = sortModes.indexOf(sortMode.value);
+  const currentIndex = sortModes.indexOf(sortMode.value)
   props.configStore.set(
     'display.discardSortMode',
-    sortModes[(currentIndex + 1) % sortModes.length]
-  );
+    sortModes[(currentIndex + 1) % sortModes.length],
+  )
 }
 
 function knownPileCards(cardIds: readonly number[]): number[] {
-  return cardIds.filter((cardId) => cardId > 0 && !isDianweiArmCardName(props.gameCardCatalog.resolve(cardId).name));
+  return cardIds.filter(
+    (cardId) =>
+      cardId > 0 &&
+      !isDianweiArmCardName(props.gameCardCatalog.resolve(cardId).name),
+  )
 }
 
 function sortCards(cardIds: readonly number[]) {
   const cards = cardIds.flatMap((cardId, index) => {
-    const card = props.gameCardCatalog.resolve(cardId);
-    if (isDianweiArmCardName(card.name)) return [];
-    return [{ ...card, originalIndex: index }];
-  });
-  const mode = sortModeLabels[sortMode.value]
-    ? sortMode.value
-    : sortModes[0];
+    const card = props.gameCardCatalog.resolve(cardId)
+    if (isDianweiArmCardName(card.name)) return []
+    return [{ ...card, originalIndex: index }]
+  })
+  const mode = sortModeLabels[sortMode.value] ? sortMode.value : sortModes[0]
   return cards.sort((left, right) => {
-    const suitDifference = suitOrder(left.suit) - suitOrder(right.suit);
+    const suitDifference = suitOrder(left.suit) - suitOrder(right.suit)
     const typeDifference =
       left.cardType - right.cardType ||
-      left.name.localeCompare(right.name, 'zh-CN');
-    const rankDifference = rankOrder(left.rank) - rankOrder(right.rank);
+      left.name.localeCompare(right.name, 'zh-CN')
+    const rankDifference = rankOrder(left.rank) - rankOrder(right.rank)
     const comparisons =
       mode === 'suit-type-number'
         ? [suitDifference, typeDifference, rankDifference]
         : mode === 'type-suit-number'
-        ? [typeDifference, suitDifference, rankDifference]
-        : [rankDifference, suitDifference, typeDifference];
+          ? [typeDifference, suitDifference, rankDifference]
+          : [rankDifference, suitDifference, typeDifference]
     return (
       comparisons.find((value) => value !== 0) ||
       left.originalIndex - right.originalIndex
-    );
-  });
+    )
+  })
 }
 
 function suitOrder(suit: string): number {
-  return ['spade', 'heart', 'club', 'diamond'].indexOf(suit);
+  return ['spade', 'heart', 'club', 'diamond'].indexOf(suit)
 }
 
 function rankOrder(rank: string): number {
@@ -133,8 +149,8 @@ function rankOrder(rank: string): number {
     K: 13,
     小王: 16,
     大王: 17,
-  };
-  return faceRanks[rank] || Number(rank) || 99;
+  }
+  return faceRanks[rank] || Number(rank) || 99
 }
 </script>
 
@@ -151,7 +167,12 @@ function rankOrder(rank: string): number {
       </button>
       <div
         class="xc-deck-record__cards"
-        :data-empty="currentTurnDiscardCards.length || snapshot.currentTurnHiddenDiscardCount ? undefined : '暂无已知牌'"
+        :data-empty="
+          currentTurnDiscardCards.length ||
+          snapshot.currentTurnHiddenDiscardCount
+            ? undefined
+            : '暂无已知牌'
+        "
       >
         <ShoupaiCardFace
           v-for="(card, index) in currentTurnDiscardCards"
@@ -159,14 +180,24 @@ function rankOrder(rank: string): number {
           :card-id="card.cardId"
           :game-card-catalog="gameCardCatalog"
         />
-        <span v-if="snapshot.currentTurnHiddenDiscardCount" class="xc-deck-record__unknown">
+        <span
+          v-if="snapshot.currentTurnHiddenDiscardCount"
+          class="xc-deck-record__unknown"
+        >
           未知牌 × {{ snapshot.currentTurnHiddenDiscardCount }}
         </span>
       </div>
     </div>
-    <div v-for="pile in pileGroups" :key="pile.id" class="xc-deck-record__group">
+    <div
+      v-for="pile in pileGroups"
+      :key="pile.id"
+      class="xc-deck-record__group"
+    >
       <h3 class="xc-deck-record__title">{{ pile.title }}</h3>
-      <div class="xc-deck-record__cards" :data-empty="pile.cardIds.length ? undefined : '暂无已知牌'">
+      <div
+        class="xc-deck-record__cards"
+        :data-empty="pile.cardIds.length ? undefined : '暂无已知牌'"
+      >
         <ShoupaiCardFace
           v-for="cardId in pile.cardIds"
           :key="cardId"
@@ -208,7 +239,9 @@ function rankOrder(rank: string): number {
   overflow: hidden;
   border: 0;
 }
-.xc-deck-record__group:last-child { margin-bottom: 0; }
+.xc-deck-record__group:last-child {
+  margin-bottom: 0;
+}
 .xc-deck-record__title {
   display: block;
   overflow: hidden;
@@ -220,7 +253,9 @@ function rankOrder(rank: string): number {
   border: 0;
   background: transparent;
   color: #e8d4a8;
-  font: 700 12px/1.4 SimSun, serif;
+  font:
+    700 12px/1.4 SimSun,
+    serif;
   text-align: left;
 }
 .xc-deck-record__title--sortable {
@@ -243,8 +278,10 @@ function rankOrder(rank: string): number {
 }
 .xc-deck-record__cards:empty::after {
   content: attr(data-empty);
-  color: rgba(183, 170, 139, .75);
-  font: 12px/36px SimSun, serif;
+  color: rgba(183, 170, 139, 0.75);
+  font:
+    12px/36px SimSun,
+    serif;
   padding-left: 4px;
 }
 .xc-deck-record__unknown {
@@ -255,6 +292,8 @@ function rankOrder(rank: string): number {
   border-radius: 3px;
   background: rgba(34, 27, 19, 0.85);
   color: #a99a7a;
-  font: 11px/1.4 SimSun, serif;
+  font:
+    11px/1.4 SimSun,
+    serif;
 }
 </style>

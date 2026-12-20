@@ -146,5 +146,9 @@ function chatRecords(payload: UnknownRecord): UnknownRecord[] {
 }
 
 function normalizeChatText(value: string): string {
-  return value.replace(/<[^>]*>/g, '').replace(/\u0000/g, '').trim();
+  return value
+    .replace(/<[^>]*>/g, '')
+    .split('\u0000')
+    .join('')
+    .trim()
 }

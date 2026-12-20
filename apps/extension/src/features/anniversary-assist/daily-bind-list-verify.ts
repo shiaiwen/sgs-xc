@@ -40,7 +40,12 @@ async function verifyDirection(
       return state;
     }, () => {
       if (!guard() || signal?.aborted) throw new Error('核验会话已失效');
-      (manager.RequestList as Function).call(manager, actId, direction, firstPage);
+      ;(manager.RequestList as (...args: unknown[]) => void).call(
+        manager,
+        actId,
+        direction,
+        firstPage,
+      )
     }, ANNIVERSARY_BIND_WAIT_MS, globalObject, signal) as UnknownRecord | null;
     if (!refreshed || !guard() || signal?.aborted) break;
     if (firstPage) generation = refreshed.generation;

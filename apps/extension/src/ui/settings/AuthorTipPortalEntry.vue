@@ -6,6 +6,7 @@ import {
   AUTHOR_TIP_PORTAL_ORIGIN_LOCAL,
   authorTipPortalUrl,
 } from '../../const/author-tip-portal';
+import HeartIcon from '../icons/HeartIcon.vue';
 
 const props = defineProps<{ platform: 'electron' | 'userscript' }>();
 
@@ -32,9 +33,7 @@ function openAuthorTipPortal(): void {
     :data-tooltip="entryTooltip"
     @click="openAuthorTipPortal"
   >
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 21s-6.6-4.2-9.2-8.2C.9 10 1.4 6.2 4.6 4.9 6.7 4.1 8.8 4.8 12 7.6c3.2-2.8 5.3-3.5 7.4-2.7 3.2 1.3 3.7 5.1 1.8 7.9C18.6 16.8 12 21 12 21z" />
-    </svg>
+    <HeartIcon />
     <span>赞赏作者</span>
   </button>
 </template>

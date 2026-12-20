@@ -60,7 +60,7 @@ export const AI_PLAYER_SCAN_IN_GAME_MS = 500;
 /** 人机提示：不在牌局里（资料页人机提示用，只需低频兜底）。 */
 export const AI_PLAYER_SCAN_OUT_OF_GAME_MS = 5000;
 
-/** 屏蔽跑马灯：反复清掉已经出来的跑马灯。 */
+/** 屏蔽跑马灯：定位跑马灯管理器的重试间隔。 */
 export const MARQUEE_SWEEP_MS = 500;
 
 /** 禁言房间提示：进房后房间设置可能晚一拍才到，隔一秒看一次。 */
