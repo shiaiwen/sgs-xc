@@ -1,19 +1,24 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from 'next'
+
+const isDev = process.env.NODE_ENV === 'development'
 
 const nextConfig: NextConfig = {
-  output: "export",
+  ...(!isDev ? { output: 'export' as const } : {}),
   images: {
     unoptimized: true,
   },
-  async rewrites() {
-    if (process.env.NODE_ENV !== "development") return [];
-    return [
-      {
-        source: "/api/:path*",
-        destination: "http://127.0.0.1:8787/api/:path*",
-      },
-    ];
-  },
-};
+  ...(isDev
+    ? {
+        async rewrites() {
+          return [
+            {
+              source: '/api/:path*',
+              destination: 'http://127.0.0.1:8787/api/:path*',
+            },
+          ]
+        },
+      }
+    : {}),
+}
 
-export default nextConfig;
+export default nextConfig

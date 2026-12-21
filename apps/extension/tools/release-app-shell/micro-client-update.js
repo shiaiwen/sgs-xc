@@ -1,6 +1,6 @@
 /**
  * 微端更新：后台下载新脚本换进用户目录，不刷新游戏页；游戏页里的小抄问到新版就绪后，
- * 自己挑不打牌的时候刷新。微端外壳变了才走整包，整包要确认和管理员授权，只在启动后不久问。
+ * 自己挑不打牌的时候刷新。外壳有新版时后台准备整包，正常退出后替换。
  */
 const { spawn } = require('child_process')
 const crypto = require('crypto')
@@ -37,8 +37,6 @@ const MAX_SCRIPT_BYTES = 8 * 1024 * 1024
 const MAX_REDIRECTS = 5
 /** 和小抄里 MICRO_CLIENT_UPDATE_STATUS_CHANNEL 一致。 */
 const UPDATE_STATUS_CHANNEL = 'xiaochao-update-status'
-/** 整包更新要弹确认框，只在启动后这段时间里问，免得打牌中途弹出来。 */
-const FULL_PACKAGE_PROMPT_WINDOW_MS = 3 * 60 * 1000
 const MANUAL_CHECK_THROTTLE_MS = 5000
 /** 脚本下载出错后过多久自己再试一次，每个版本只自动重试一次。 */
 const SCRIPT_RETRY_DELAY_MS = 2 * 60 * 1000
@@ -275,15 +273,12 @@ function writeScriptAtomically(scriptPath, body) {
 /**
  * 正式包启动后检查门户清单。
  * 脚本：scriptUrl → 写入 userData/xiaochao.js → 清缓存，等游戏页自己刷新（无确认、无 UAC）。
- * 整包：清单里的壳版本比本地新，或者清单没有可用的 scriptUrl 时，确认 + UAC 安装 app.zip。
+ * 整包：外壳落后或缺少独立脚本时，校验 app.zip，退出时重新检查静默开关。
  * 传了 ipcMain 才登记进度通道；不登记时游戏页里的小抄只提示手动更新。
  */
 function scheduleMicroClientUpdate(deps) {
   const {
     app,
-    dialog,
-    BrowserWindow,
-    screen,
     getMainWindow,
     logMessage,
     getScriptPath,
@@ -293,11 +288,11 @@ function scheduleMicroClientUpdate(deps) {
   } = deps
   if (process.platform !== 'win32') return
 
-  const startedAt = Date.now()
+  let pendingPackage = null
   const localShellVersion = readShellVersion()
   /** 不装整包就换不上的线上版本，例如清单里没有可用的脚本地址；成功或重新检查时清空。下载出错不算，过一会儿会再试。 */
   let failedVersion = ''
-  const retriedVersions = new Set()
+  /** 整包无法自动准备时，游戏页才提示手动安装。 */
   /** 线上要求更新外壳时记下线上版本，游戏页据此提示手动装整包。 */
   let shellUpdateVersion = ''
   const injectedVersionCache = {
@@ -336,70 +331,32 @@ function scheduleMicroClientUpdate(deps) {
     }
   }
 
-  let updateProgressWindow = null
-
-  function showProgress(text) {
-    const mainWindow = getMainWindow()
-    if (updateProgressWindow && !updateProgressWindow.isDestroyed()) {
-      updateProgressWindow.webContents
-        .executeJavaScript(
-          `document.body.innerHTML = ${JSON.stringify(String(text).replace(/\n/g, '<br>'))};`,
-        )
-        .catch(() => {})
-      return
+  app.once('quit', () => {
+    if (!pendingPackage || !deps.silentUpdateEnabled()) return
+    try {
+      const child = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          pendingPackage.command,
+        ],
+        {
+          cwd: app.getPath('userData'),
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        },
+      )
+      child.on('error', (error) =>
+        logMessage('micro-client updater failed: ' + error.message),
+      )
+      child.unref()
+    } catch (error) {
+      logMessage('micro-client updater failed: ' + error.message)
     }
-    const win = new BrowserWindow({
-      width: 420,
-      height: 140,
-      parent: mainWindow || undefined,
-      frame: false,
-      closable: false,
-      resizable: false,
-      minimizable: false,
-      maximizable: false,
-      show: false,
-      skipTaskbar: true,
-      webPreferences: { nodeIntegration: false, contextIsolation: true },
-    })
-    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
-            body{margin:0;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;font-size:16px;background:#f5f5f5;color:#333;}
-        </style></head><body><div>${String(text).replace(/\n/g, '<br>')}</div></body></html>`
-    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
-    win.once('ready-to-show', () => {
-      const display =
-        mainWindow && !mainWindow.isDestroyed()
-          ? screen.getDisplayMatching(mainWindow.getBounds())
-          : screen.getPrimaryDisplay()
-      const area = display.workArea
-      win.setBounds({
-        x: Math.round(area.x + (area.width - 420) / 2),
-        y: Math.round(area.y + area.height - 140 - 48),
-        width: 420,
-        height: 140,
-      })
-      win.show()
-    })
-    updateProgressWindow = win
-  }
-
-  function closeProgress() {
-    if (updateProgressWindow && !updateProgressWindow.isDestroyed())
-      updateProgressWindow.close()
-    updateProgressWindow = null
-  }
-
-  async function present(options) {
-    const mainWindow = getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return { response: options.cancelId != null ? options.cancelId : 1 }
-    }
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
-    return dialog.showMessageBox(mainWindow, options)
-  }
-
-  const promptedVersions = new Set()
+  })
   let running = false
   let queued = false
   let lastCheckAt = 0
@@ -430,18 +387,6 @@ function scheduleMicroClientUpdate(deps) {
     run()
       .catch((error) => {
         logMessage(`micro-client update failed: ${error.message}`)
-        closeProgress()
-        const mainWindow = getMainWindow()
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          dialog
-            .showMessageBox(mainWindow, {
-              type: 'error',
-              title: '微端更新失败',
-              message: error.message || '更新下载失败，请稍后再试。',
-              buttons: ['确定'],
-            })
-            .catch(() => {})
-        }
       })
       .finally(() => {
         running = false
@@ -539,10 +484,6 @@ function scheduleMicroClientUpdate(deps) {
 
   async function run() {
     const currentVersion = readLocalScriptVersion(getScriptPath)
-    if (!currentVersion) {
-      logMessage('micro-client script version unreadable, skip update check')
-      return
-    }
     logMessage(
       `micro-client update check started, script=${currentVersion}, shell=${localShellVersion}`,
     )
@@ -563,36 +504,37 @@ function scheduleMicroClientUpdate(deps) {
     if (!deps.silentUpdateEnabled()) return
     const shellOutdated =
       normalizeShellVersion(manifest.shellVersion) > localShellVersion
-    shellUpdateVersion = shellOutdated ? manifest.version : ''
-    if (shellOutdated && (await offerFullPackage(manifest, currentVersion)))
-      return
-
-    const latestLocalVersion = readLocalScriptVersion(getScriptPath)
-    if (!latestLocalVersion) return
-    if (compareVersions(manifest.version, latestLocalVersion) <= 0) {
-      failedVersion = ''
-      logMessage(
-        `micro-client script is up to date, script=${latestLocalVersion}`,
-      )
-      return
-    }
-
-    // 外壳没换或者玩家没装整包，脚本照样在后台换好。
-    if (!deps.silentUpdateEnabled()) return
-    if (isValidScriptManifest(manifest)) {
+    const scriptOutdated =
+      !currentVersion || compareVersions(manifest.version, currentVersion) > 0
+    const needsPackage =
+      shellOutdated ||
+      (scriptOutdated &&
+        !isValidScriptManifest(manifest) &&
+        normalizeShellVersion(manifest.shellVersion) >= localShellVersion)
+    if (!needsPackage || pendingPackage?.hash !== manifest.appSha256)
+      pendingPackage = null
+    shellUpdateVersion = ''
+    failedVersion = ''
+    const staging =
+      needsPackage && !pendingPackage
+        ? stagePackage(manifest).catch((error) => {
+            logMessage('micro-client package staging failed: ' + error.message)
+            shellUpdateVersion = manifest.version
+            scheduleScriptRetry('app:' + manifest.appSha256)
+          })
+        : null
+    if (scriptOutdated && isValidScriptManifest(manifest)) {
       try {
-        const staged = await applySilentScriptHotUpdate(manifest)
-        failedVersion = staged ? '' : manifest.version
+        if (!(await applySilentScriptHotUpdate(manifest)))
+          failedVersion = manifest.version
       } catch (error) {
-        logMessage(`micro-client script hot update failed: ${error.message}`)
+        logMessage('micro-client script hot update failed: ' + error.message)
         scheduleScriptRetry(manifest.version)
       }
-      return
     }
-
-    // 清单没有可用的脚本地址，只能装整包。
-    failedVersion = manifest.version
-    if (!shellOutdated) await offerFullPackage(manifest, latestLocalVersion)
+    await staging
+    if (scriptOutdated && !isValidScriptManifest(manifest) && !pendingPackage)
+      failedVersion = manifest.version
   }
 
   function scheduleScriptRetry(version) {
@@ -604,137 +546,36 @@ function scheduleMicroClientUpdate(deps) {
     }, SCRIPT_RETRY_DELAY_MS)
   }
 
-  /** 问玩家要不要装整包：只在启动后不久问，每次启动同一个版本只问一次。返回是否已经开始安装。 */
-  async function offerFullPackage(manifest, localScriptVersion) {
-    if (!isValidAppManifest(manifest)) {
-      logMessage(
-        'micro-client full-package path skipped: app manifest fields missing',
-      )
-      return false
+  async function stagePackage(manifest) {
+    if (!app.isPackaged || !isValidAppManifest(manifest))
+      throw new Error('full package unavailable')
+    const directory = path.join(app.getPath('userData'), 'xiaochao-update')
+    const hash = manifest.appSha256
+    const archivePath = path.join(directory, 'app-' + hash + '.zip')
+    if (!fs.existsSync(archivePath) || sha256File(archivePath) !== hash) {
+      const url = new URL(manifest.appUrl)
+      url.searchParams.set('t', String(Date.now()))
+      const temp = archivePath + '.' + process.pid + '.tmp'
+      try {
+        await downloadFile(url.toString(), temp)
+        if (sha256File(temp) !== hash) throw new Error('app sha256 mismatch')
+        fs.renameSync(temp, archivePath)
+      } finally {
+        if (fs.existsSync(temp)) fs.unlinkSync(temp)
+      }
     }
-    if (!app.isPackaged) {
-      logMessage(
-        `micro-client update available ${manifest.version}, skip full install while unpackaged`,
-      )
-      return false
-    }
-    if (promptedVersions.has(manifest.version)) return false
-    if (Date.now() - startedAt > FULL_PACKAGE_PROMPT_WINDOW_MS) {
-      logMessage(
-        `micro-client full package ${manifest.version} waits for next launch`,
-      )
-      return false
-    }
-    promptedVersions.add(manifest.version)
-    const confirm = await present({
-      type: 'info',
-      title: '微端更新',
-      message: `检测到新版本 ${manifest.version}，将更新微端与小抄，是否立即更新？`,
-      detail: `这次要更新微端本体，需要管理员授权。当前小抄 ${localScriptVersion}`,
-      buttons: ['立即更新', '暂不更新'],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    if (confirm.response !== 0) return false
-
-    const updateDirectory = path.join(
-      app.getPath('userData'),
-      'xiaochao-update',
-    )
-    const archivePath = path.join(
-      updateDirectory,
-      `app-${manifest.version}.zip`,
-    )
-    fs.mkdirSync(updateDirectory, { recursive: true })
-    showProgress('正在连接更新服务器…\n请保持微端运行')
-    const downloadUrl = new URL(manifest.appUrl)
-    downloadUrl.searchParams.set('t', String(Date.now()))
-    let lastProgressAt = 0
-    try {
-      await downloadFile(
-        downloadUrl.toString(),
-        archivePath,
-        ({ received, total }) => {
-          const now = Date.now()
-          if (now - lastProgressAt < 250 && (!total || received < total)) return
-          lastProgressAt = now
-          if (total > 0) {
-            const percent = Math.min(100, Math.floor((received / total) * 100))
-            showProgress(
-              `正在下载更新 ${percent}%\n${Math.ceil(received / 1024)} / ${Math.ceil(total / 1024)} KB`,
-            )
-          } else {
-            showProgress(
-              `正在下载更新\n已接收 ${Math.ceil(received / 1024)} KB`,
-            )
-          }
-        },
-      )
-    } catch (error) {
-      closeProgress()
-      throw error
-    }
-    if (sha256File(archivePath) !== manifest.appSha256) {
-      fs.unlinkSync(archivePath)
-      closeProgress()
-      throw new Error('微端更新包校验失败')
-    }
-
-    const updaterPath = path.join(updateDirectory, 'apply-update.ps1')
-    const launcherPath = path.join(updateDirectory, 'launch-update.ps1')
-    const statusPath = path.join(updateDirectory, 'update-status.txt')
+    if (!deps.silentUpdateEnabled()) return
     const { buildWindowsMicroClientUpdater } = loadWindowsMicroClientUpdater()
-    const { updaterSource, launcherSource } = buildWindowsMicroClientUpdater({
+    const command = buildWindowsMicroClientUpdater({
       parentPid: process.pid,
       archivePath,
       resourcesPath: process.resourcesPath,
-      executablePath: app.getPath('exe'),
-      updaterPath,
-      launcherPath,
-      statusPath,
+      hash,
+      shellVersion: normalizeShellVersion(manifest.shellVersion),
+      localShellVersion,
     })
-    fs.writeFileSync(updaterPath, updaterSource, 'utf8')
-    fs.writeFileSync(launcherPath, launcherSource, 'utf8')
-    closeProgress()
-    await present({
-      type: 'info',
-      title: '需要管理员权限',
-      message: '即将弹出 Windows 用户账户控制（UAC）窗口。',
-      detail:
-        '请点击「是」以完成微端更新。若点击「否」或关闭弹窗，更新将不会生效。',
-      buttons: ['继续'],
-    })
-
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcherPath],
-      {
-        stdio: 'ignore',
-        windowsHide: true,
-      },
-    )
-    child.once('exit', (code) => {
-      logMessage(`micro-client updater exited with code ${code}`)
-      if (code === 0) {
-        app.quit()
-        return
-      }
-      const mainWindow = getMainWindow()
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        dialog
-          .showMessageBox(mainWindow, {
-            type: 'warning',
-            title: '更新未应用',
-            message:
-              '管理员授权被取消，或更新器准备失败。微端将继续使用当前版本。',
-            buttons: ['确定'],
-          })
-          .catch(() => {})
-      }
-      lastCheckAt = 0
-      queueCheck()
-    })
-    return true
+    pendingPackage = { hash, command }
+    logMessage('micro-client package staged for exit: ' + manifest.version)
   }
 }
 

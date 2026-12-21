@@ -275,7 +275,12 @@ export function createAutoBotWatchdog(
             try {
               self.onTrusteeshipClick()
               ownedTrustee = false
-              reset()
+              // 保留并累加 attempts：托管接管不了技能询问时，避免清零后下一拍又重新开托管，无限循环烧条。
+              attempts += 1
+              stalledAt = requestedAt = lastRequestAt = null
+              confirmedPromptSince = null
+              lost = []
+              status = 'idle'
               return 'released'
             } catch {
               // 取消失败时保持托管等待，下一拍再试。

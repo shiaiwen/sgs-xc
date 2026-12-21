@@ -129,8 +129,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xc-frame-header {
   box-sizing: border-box;
   flex: 0 0 auto;
-  height: 32px;
-  min-height: 32px;
+  height: 40px;
+  min-height: 40px;
   padding: 0 4px;
   margin: 0;
   display: flex;

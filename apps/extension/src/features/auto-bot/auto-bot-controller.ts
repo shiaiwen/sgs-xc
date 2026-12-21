@@ -1184,6 +1184,8 @@ export function installAutoBotController(
             phase: 0,
             decision: null,
             proactiveSkillTurn: -1,
+            playSkillTurn: -1,
+            playSkillAttempts: 0,
             lastSpellTrigger: null,
           }
           if (event.seatIdKnown !== false && event.seatId === selfId) {

@@ -1,212 +1,80 @@
-/** 用 PowerShell 拉起微端更新进程。 */
-const path = require('path');
+/** 退出后在安装目录内解包并换壳，不重新启动游戏。 */
+const path = require('path')
 
 function quotePowerShellLiteral(value) {
-    return `'${String(value).replace(/'/g, "''")}'`;
-}
-
-function withUtf8Bom(source) {
-    return `\uFEFF${source}`;
+  return `'${String(value).replace(/'/g, "''")}'`
 }
 
 function buildWindowsMicroClientUpdater(options) {
-    const {
-        parentPid,
-        archivePath,
-        resourcesPath,
-        executablePath,
-        updaterPath,
-        launcherPath,
-        statusPath
-    } = options;
-    const updateDirectory = path.dirname(archivePath);
-    const logPath = path.join(updateDirectory, 'update-error.log');
-    const quote = quotePowerShellLiteral;
-
-    const updaterSource = `$ErrorActionPreference = 'Stop'
-$ParentPid = ${Number(parentPid)}
+  const {
+    parentPid,
+    archivePath,
+    resourcesPath,
+    hash,
+    shellVersion,
+    localShellVersion,
+  } = options
+  const quote = quotePowerShellLiteral
+  const source = `$ErrorActionPreference = 'Stop'
 $Archive = ${quote(archivePath)}
-$Resources = ${quote(resourcesPath)}
-$Executable = ${quote(executablePath)}
-$Updater = ${quote(updaterPath)}
-$Launcher = ${quote(launcherPath)}
-$StatusFile = ${quote(statusPath)}
-$UpdateRoot = ${quote(updateDirectory)}
-$StageRoot = Join-Path $UpdateRoot 'stage'
-$NewApp = Join-Path $StageRoot 'app'
-$CurrentApp = Join-Path $Resources 'app'
-$BackupApp = Join-Path $Resources 'app.xiaochao-backup'
-$LogFile = ${quote(logPath)}
-$readyForQuit = $false
-$backupCreated = $false
-
-function Set-UpdateStatus([string]$Value) {
-  Set-Content -LiteralPath $StatusFile -Value $Value -Encoding UTF8 -NoNewline
-}
-
-function Write-UpdateLog([string]$Value) {
-  Add-Content -LiteralPath $LogFile -Value $Value -Encoding UTF8
-}
-
-function Start-MicroClient {
-  if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
-    throw "微端程序不存在: $Executable"
-  }
-  $ExecutableDirectory = Split-Path -Parent $Executable
-  if (-not (Test-Path -LiteralPath $ExecutableDirectory -PathType Container)) {
-    throw "微端程序目录不存在: $ExecutableDirectory"
-  }
-  $Process = Start-Process -FilePath $Executable -WorkingDirectory $ExecutableDirectory -PassThru
-  if (-not $Process) { throw "微端程序启动失败: $Executable" }
-}
-
-function Restore-BackupApp {
-  if (Test-Path -LiteralPath $BackupApp -PathType Container) {
-    if (Test-Path -LiteralPath $CurrentApp) {
-      Remove-Item -LiteralPath $CurrentApp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Move-Item -LiteralPath $BackupApp -Destination $CurrentApp -Force
-  }
-}
-
+$Resources = ${quote(path.resolve(resourcesPath))}
+$LogFile = ${quote(path.join(path.dirname(archivePath), 'update-error.log'))}
+$Current = Join-Path $Resources 'app'
+$Stage = Join-Path $Resources ('xiaochao-stage-' + [guid]::NewGuid())
+$Backup = Join-Path $Stage 'backup'
+$NewApp = Join-Path $Stage 'app'
+$Lock = $null
+$Stream = $null
+$Created = $false
+$Moved = $false
 try {
-  Set-UpdateStatus 'started'
-  Remove-Item -LiteralPath $LogFile -Force -ErrorAction SilentlyContinue
-  Write-UpdateLog "started=$(Get-Date -Format o)"
-  Write-UpdateLog "archive=$Archive"
-  Write-UpdateLog "resources=$Resources"
-  Write-UpdateLog "executable=$Executable"
-
-  if (-not (Test-Path -LiteralPath $Archive -PathType Leaf)) { throw "更新包不存在: $Archive" }
-  if (-not (Test-Path -LiteralPath $Resources -PathType Container)) { throw "微端资源目录不存在: $Resources" }
-  if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { throw "微端程序不存在: $Executable" }
-  if (-not (Test-Path -LiteralPath $CurrentApp -PathType Container)) { throw "当前微端 app 目录不存在: $CurrentApp" }
-
-  Remove-Item -LiteralPath $StageRoot -Recurse -Force -ErrorAction SilentlyContinue
-  New-Item -ItemType Directory -Path $StageRoot -Force | Out-Null
-  Expand-Archive -LiteralPath $Archive -DestinationPath $StageRoot -Force
-  if (-not (Test-Path -LiteralPath (Join-Path $NewApp 'package.json') -PathType Leaf)) {
-    throw '更新包缺少 app/package.json'
+  $Parent = Get-Process -Id ${Number(parentPid)} -ErrorAction SilentlyContinue
+  if ($Parent -and !$Parent.WaitForExit(60000)) { throw 'Client still running' }
+  try {
+    $Lock = [IO.File]::Open((Join-Path $Resources 'xiaochao-update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+  } catch [UnauthorizedAccessException] {
+    $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ([Security.Principal.WindowsPrincipal]::new($Identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw }
+    $Command = [Environment]::GetCommandLineArgs()[-1]
+    Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WindowStyle Hidden -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $Command)
+    exit 0
   }
-
-  Set-UpdateStatus 'ready'
-  $readyForQuit = $true
-  Wait-Process -Id $ParentPid -ErrorAction SilentlyContinue
-  Start-Sleep -Seconds 2
-
-  Remove-Item -LiteralPath $BackupApp -Recurse -Force -ErrorAction SilentlyContinue
-  Move-Item -LiteralPath $CurrentApp -Destination $BackupApp -Force
-  $backupCreated = $true
-  Move-Item -LiteralPath $NewApp -Destination $CurrentApp -Force
-
-  Start-MicroClient
-  Set-UpdateStatus 'success'
-  Start-Sleep -Seconds 2
-
-  Remove-Item -LiteralPath $BackupApp -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $StageRoot -Recurse -Force -ErrorAction SilentlyContinue
+  $Installed = Get-Content -LiteralPath (Join-Path $Current 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ([int]$Installed.xiaochaoShellVersion -ne ${Number(localShellVersion)}) { exit 0 }
+  $Stream = [IO.File]::OpenRead($Archive)
+  if ((Get-FileHash -InputStream $Stream -Algorithm SHA256).Hash -ne ${quote(hash)}) { throw 'Package hash mismatch' }
+  New-Item -Path $Stage -ItemType Directory | Out-Null
+  $Created = $true
+  Expand-Archive -LiteralPath $Archive -DestinationPath $Stage
+  foreach ($Name in @('package.json', 'main.js', 'xiaochao.js', 'micro-client-update.js', 'micro-client-updater.js')) {
+    if (!(Test-Path -LiteralPath (Join-Path $NewApp $Name) -PathType Leaf)) { throw "Missing $Name" }
+  }
+  $Package = Get-Content -LiteralPath (Join-Path $NewApp 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ([int]$Package.xiaochaoShellVersion -ne ${Number(shellVersion)}) { throw 'Shell version mismatch' }
+  [IO.Directory]::Move($Current, $Backup)
+  $Moved = $true
+  [IO.Directory]::Move($NewApp, $Current)
+  $Moved = $false
+  $Stream.Dispose()
   Remove-Item -LiteralPath $Archive -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $LogFile -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $Updater -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $Launcher -Force -ErrorAction SilentlyContinue
-  exit 0
 } catch {
   $Failure = $_ | Out-String
-  try {
-    Write-UpdateLog "failed=$(Get-Date -Format o)"
-    Write-UpdateLog $Failure
-  } catch {}
-  try { Set-UpdateStatus 'failed' } catch {}
-
-  if ($backupCreated) {
+  if ($Moved) {
     try {
-      Restore-BackupApp
-      Write-UpdateLog 'restored previous app directory'
-    } catch {
-      Write-UpdateLog "restore failed: $($_ | Out-String)"
-    }
+      [IO.Directory]::Move($Backup, $Current)
+      $Moved = $false
+    } catch { $Failure += "Rollback failed, backup: $Backup" }
   }
-
-  if ($readyForQuit) {
-    try {
-      Start-MicroClient
-      Write-UpdateLog 'restarted previous micro-client after failure'
-    } catch {
-      Write-UpdateLog "restart after failure failed: $($_ | Out-String)"
-    }
-  }
+  Add-Content -LiteralPath $LogFile -Value $Failure -Encoding UTF8
   exit 1
-}
-`;
-
-    // Pass the complete updater as an encoded command. The elevated account may
-    // not be able to read a script stored in the original user's AppData folder.
-    const encodedUpdater = Buffer.from(updaterSource, 'utf16le').toString('base64');
-
-    const launcherSource = `$ErrorActionPreference = 'Stop'
-$StatusFile = ${quote(statusPath)}
-$LogFile = ${quote(logPath)}
-Remove-Item -LiteralPath $StatusFile -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $LogFile -Force -ErrorAction SilentlyContinue
-
-try {
-  $EncodedCommand = ${quote(encodedUpdater)}
-  $Process = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @(
-    '-NoProfile',
-    '-ExecutionPolicy', 'Bypass',
-    '-EncodedCommand', $EncodedCommand
-  ) -WindowStyle Hidden -PassThru
-} catch {
-  $_ | Out-File -FilePath $LogFile -Encoding UTF8
-  Set-Content -LiteralPath $StatusFile -Value 'failed' -Encoding UTF8 -NoNewline
-  exit 1
-}
-
-if (-not $Process) {
-  Set-Content -LiteralPath $StatusFile -Value 'failed' -Encoding UTF8 -NoNewline
-  exit 1
-}
-
-$Deadline = (Get-Date).AddSeconds(120)
-$InspectionErrorLogged = $false
-while ((Get-Date) -lt $Deadline) {
-  if (Test-Path -LiteralPath $StatusFile) {
-    $Status = (Get-Content -LiteralPath $StatusFile -Raw).Trim()
-    if ($Status -eq 'ready') { exit 0 }
-    if ($Status -eq 'failed') { exit 1 }
+} finally {
+  if ($Stream) { $Stream.Dispose() }
+  if ($Created -and !$Moved -and ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Stage)) -eq $Resources)) {
+    Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue
   }
-  $ProcessExited = $false
-  $ExitCode = $null
-  try {
-    $ProcessExited = $Process.HasExited
-    if ($ProcessExited) { $ExitCode = $Process.ExitCode }
-  } catch {
-    if (-not $InspectionErrorLogged) {
-      try { Add-Content -LiteralPath $LogFile -Value "failed to inspect elevated updater: $($_ | Out-String)" -Encoding UTF8 } catch {}
-      $InspectionErrorLogged = $true
-    }
-  }
-  if ($ProcessExited) {
-    try { Add-Content -LiteralPath $LogFile -Value "elevated updater exited before reporting status (code=$ExitCode)" -Encoding UTF8 } catch {}
-    try { Set-Content -LiteralPath $StatusFile -Value 'failed' -Encoding UTF8 -NoNewline } catch {}
-    exit 1
-  }
-  Start-Sleep -Milliseconds 500
+  if ($Lock) { $Lock.Dispose() }
+}`
+  return Buffer.from(source, 'utf16le').toString('base64')
 }
 
-Add-Content -LiteralPath $LogFile -Value 'timed out waiting for elevated updater preparation' -Encoding UTF8
-exit 1
-`;
-
-    return {
-        updaterSource: withUtf8Bom(updaterSource),
-        launcherSource: withUtf8Bom(launcherSource),
-        logPath
-    };
-}
-
-module.exports = {
-    buildWindowsMicroClientUpdater,
-    quotePowerShellLiteral,
-    withUtf8Bom
-};
+module.exports = { buildWindowsMicroClientUpdater }

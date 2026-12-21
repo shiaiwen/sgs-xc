@@ -67,6 +67,8 @@ export const AUTO_BOT_WINDOW_SCAN_MS = 200
 export const AUTO_BOT_DISCARD_KEEP_SPELL_IDS = [3, 2, 13, 82, 1] as const
 /** 同一弃牌上下文最多点击次数，防止无限重复。 */
 export const AUTO_BOT_DISCARD_MAX_ATTEMPTS = 10
+/** 出牌阶段无牌可选时，同一回合本地兜底最多尝试主动技能的次数；超过后改为结束出牌，避免反复点技能烧条。 */
+export const AUTO_BOT_PLAY_SKILL_FALLBACK_MAX_ATTEMPTS = 2
 /** 参考 deal 的按钮栏顺序：默认从第 1 个按钮开始尝试。 */
 export const AUTO_BOT_DEFAULT_BUTTON_ORDER = [0, 1, 2, 3] as const
 /** 桃/粽/生死/落井救人或给牌时，优先尝试后三个按钮。 */

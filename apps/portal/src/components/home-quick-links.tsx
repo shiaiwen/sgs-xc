@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode } from 'react'
 
 function QuickLinkIcon({ children }: { children: ReactNode }) {
   return (
@@ -14,13 +14,13 @@ function QuickLinkIcon({ children }: { children: ReactNode }) {
     >
       {children}
     </svg>
-  );
+  )
 }
 
 const links = [
   {
-    href: "/downloads",
-    label: "去下载",
+    href: '/downloads',
+    label: '去下载',
     external: false,
     primary: true,
     icon: (
@@ -32,8 +32,8 @@ const links = [
     ),
   },
   {
-    href: "/about",
-    label: "关于我",
+    href: '/about',
+    label: '关于我',
     external: false,
     primary: false,
     icon: (
@@ -44,8 +44,8 @@ const links = [
     ),
   },
   {
-    href: "/feedback/new",
-    label: "需求与 bug 反馈",
+    href: '/feedback/new',
+    label: '需求与 bug 反馈',
     external: false,
     primary: false,
     icon: (
@@ -56,35 +56,21 @@ const links = [
       </>
     ),
   },
-  {
-    href: "https://qm.qq.com/q/RJYR8KT2Aq",
-    label: "加入 QQ 群",
-    external: true,
-    primary: false,
-    icon: (
-      <>
-        <path d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
-        <path d="M16.5 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" />
-        <path d="M3.5 19c.6-2.4 2.4-3.6 4.5-3.6s3.9 1.2 4.5 3.6" />
-        <path d="M13 18.6c.4-1.6 1.6-2.5 3.4-2.5 1.6 0 2.8.8 3.3 2.2" />
-      </>
-    ),
-  },
-] as const;
+] as const
 
 export function HomeQuickLinks() {
   return (
     <nav className="home-hero__actions" aria-label="站点入口">
       {links.map((item) => {
         const className = item.primary
-          ? "home-hero__action home-hero__action--primary"
-          : "home-hero__action";
+          ? 'home-hero__action home-hero__action--primary'
+          : 'home-hero__action'
         const body = (
           <>
             <QuickLinkIcon>{item.icon}</QuickLinkIcon>
             <span>{item.label}</span>
           </>
-        );
+        )
         // 静态站点上用客户端跳转时，预取会先拿到整页 HTML，第一次点击会被吃掉。普通链接由浏览器直接打开。
         return (
           <a
@@ -92,13 +78,13 @@ export function HomeQuickLinks() {
             href={item.href}
             className={className}
             {...(item.external
-              ? { target: "_blank", rel: "noopener noreferrer" }
+              ? { target: '_blank', rel: 'noopener noreferrer' }
               : {})}
           >
             {body}
           </a>
-        );
+        )
       })}
     </nav>
-  );
+  )
 }

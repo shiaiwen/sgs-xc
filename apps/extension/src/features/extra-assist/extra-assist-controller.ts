@@ -142,7 +142,11 @@ export function installExtraAssistController(
           refreshZhuohun()
           return
         }
+        // 同房再开可能漏收开局通知，首条回合或阶段通知也能恢复灼魂提示。
         if (
+          (ended &&
+            (event.type === 'turn-started' ||
+              event.type === 'phase-changed')) ||
           event.type === 'game-reconnected' ||
           event.type === 'game-started' ||
           event.type === 'game-ended'
@@ -254,14 +258,22 @@ export function installExtraAssistController(
     const uis = scene?.seatContainer?.seatUIs
     const targets = collectSeatTipTargets(uis)
     const sceneRecord = asRecord(scene)
+    const container = asRecord(scene?.seatContainer)
     const selfUi =
       asRecord(sceneRecord?.SelfSeatUi) ??
       asRecord(sceneRecord?.selfSeatUi) ??
+      asRecord(container?.SelfSeatUi) ??
+      asRecord(container?.selfSeatUi) ??
       (Array.isArray(uis) ? uis : [])
         .map((item) => asRecord(item))
         .find((ui) => {
           const seat = asRecord(ui?.seat)
-          return seat?.isSelf === true || seat?.IsSelf === true
+          return (
+            seat?.isSelf === true ||
+            seat?.IsSelf === true ||
+            ui?.isSelf === true ||
+            ui?.IsSelf === true
+          )
         }) ??
       null
     const selfSeat = asRecord(selfUi?.seat) ?? selfUi
@@ -454,7 +466,15 @@ function seatHasSkillId(seat: UnknownRecord | null, skillId: number): boolean {
 }
 
 function readSeatMaxHp(seat: UnknownRecord): number {
-  for (const key of ['MaxHp', 'maxHp', 'MaxHP', 'hpMax', 'HpMax']) {
+  for (const key of [
+    'MaxHp',
+    'maxHp',
+    'MaxHP',
+    'maxHP',
+    'maxhp',
+    'hpMax',
+    'HpMax',
+  ]) {
     const value = Number(seat[key])
     if (Number.isFinite(value) && value > 0) return value
   }

@@ -22,6 +22,7 @@ import {
   AUTO_BOT_OFFICIAL_FIRST_WAIT_MS,
   AUTO_BOT_OFFICIAL_REQUEST_RETRY_MS,
   AUTO_BOT_OFFICIAL_STEP_SETTLE_MS,
+  AUTO_BOT_PLAY_SKILL_FALLBACK_MAX_ATTEMPTS,
   AUTO_BOT_SELECT_PURPOSE_DEAL,
   AUTO_BOT_SKILL_ACTION_WAIT_MS,
   AUTO_BOT_SKILL_FIRST_WAIT_MS,
@@ -126,6 +127,10 @@ export interface AutoBotPlayContext {
   /** 上一次本地兜底的询问内容键和点击时间，用于事件高频评估时节流。 */
   localFallbackKey: string
   localFallbackAt: number
+  /** 主动技能兜底计数所属的回合号，跨回合重新计数。 */
+  playSkillTurn: number
+  /** 无牌可选时同一回合已尝试主动技能兜底次数；达到上限后改为结束出牌，避免反复点技能烧条。 */
+  playSkillAttempts: number
 }
 
 export interface AutoBotDealOptions {
@@ -149,6 +154,8 @@ export function createAutoBotPlayContext(): AutoBotPlayContext {
     seatUiKey: '',
     localFallbackKey: '',
     localFallbackAt: 0,
+    playSkillTurn: -1,
+    playSkillAttempts: 0,
   }
 }
 
@@ -199,11 +206,22 @@ function buildRelationResolver(
   const gameContext =
     typeof locator.gameContext === 'function' ? locator.gameContext() : null
   const selfSeat = asRecord(seat) ?? asRecord(gameContext?.SelfSeat)
+  const selfUi =
+    self.seat || self.Seat || !selfSeat
+      ? self
+      : {
+          figureManager: self.figureManager ?? self.FigureManager,
+          seat: selfSeat,
+        }
   return (ui: unknown) => {
     const wrapper = asRecord(ui)
-    const targetSeat = asRecord(wrapper?.seat) ?? asRecord(wrapper?.Seat) ?? wrapper
+    const targetSeat =
+      asRecord(wrapper?.seat) ?? asRecord(wrapper?.Seat) ?? wrapper
     if (ui === self || (targetSeat && targetSeat === selfSeat)) return 'ally'
-    return relationFromContext({ selfSeat, targetSeat })
+    return relationFromContext({
+      selfSeat: selfUi,
+      targetSeat: wrapper,
+    })
   }
 }
 
@@ -465,6 +483,39 @@ function shouldRunLocalFallback(
 }
 
 /**
+ * 无牌可选时给主动技能兜底设每回合尝试上限：谋诸葛亮知天等技能在托管和本地都无法推进时，
+ * 超过次数后直接走结束出牌按钮，不再反复点技能把回合时间烧完。
+ */
+function executeFallbackWithSkillBudget(
+  ui: BattleUi,
+  previous: AutoBotPlayContext,
+): AutoBotPlayContext {
+  const noCardsSelected = readSelectedCardIds(ui.self).length === 0
+  const hasPlayableSkill =
+    String(ui.selectContext?.Purpose ?? ui.selectContext?.purpose ?? '') ===
+      AUTO_BOT_SELECT_PURPOSE_DEAL &&
+    ui.skills.some(
+      (item) =>
+        isRecordVisible(item) &&
+        isActivated(item) === true &&
+        !isSelected(item),
+    )
+  const attempts =
+    previous.playSkillTurn === previous.turnCount
+      ? previous.playSkillAttempts
+      : 0
+  const allowPlaySkill =
+    !hasPlayableSkill || attempts < AUTO_BOT_PLAY_SKILL_FALLBACK_MAX_ATTEMPTS
+  executeLocalFallback(ui, previous.modeFlag, { allowPlaySkill })
+  if (!noCardsSelected || !hasPlayableSkill) return previous
+  return {
+    ...previous,
+    playSkillTurn: previous.turnCount,
+    playSkillAttempts: attempts + 1,
+  }
+}
+
+/**
  * 无懈触发上下文只在同一回合和有效时间内可信。
  * 旧上下文缺失时间或回合时仍按可用处理，避免老事件源直接失效；新事件都会带上这两个值。
  */
@@ -492,13 +543,13 @@ function isComplexSkillPrompt(ui: BattleUi): boolean {
   if (purpose !== AUTO_BOT_SELECT_PURPOSE_DEAL) return false
   return Boolean(
     ui.selector?.visible ||
-      ui.selectContext?.Skill ||
-      Number(ui.selectContext?.SpecifySkillId) > 0 ||
-      ui.skills.some(
-        (item) =>
-          isSelected(item) ||
-          (isRecordVisible(item) && isActivated(item) === true),
-      ),
+    ui.selectContext?.Skill ||
+    Number(ui.selectContext?.SpecifySkillId) > 0 ||
+    ui.skills.some(
+      (item) =>
+        isSelected(item) ||
+        (isRecordVisible(item) && isActivated(item) === true),
+    ),
   )
 }
 
@@ -550,11 +601,7 @@ export function runAutoBotDeal(
   const selfId = readSelfSeatId(locator, globalObject)
   const wuxieNeeded = wuxie
     ? isWuxieNeeded(
-        validWuxieTrigger(
-          previous.lastSpellTrigger,
-          previous.turnCount,
-          now,
-        ),
+        validWuxieTrigger(previous.lastSpellTrigger, previous.turnCount, now),
         selfId,
       )
     : false
@@ -704,7 +751,7 @@ export function runAutoBotDeal(
       return finishSpecial(previous, 'local')
     }
     if (shouldRunLocalFallback(previous, localFallbackKey, now)) {
-      executeLocalFallback(ui, previous.modeFlag)
+      previous = executeFallbackWithSkillBudget(ui, previous)
     }
     return finishSpecial(previous, 'local')
   }
@@ -826,7 +873,7 @@ export function runAutoBotDeal(
   }
   // 本地兜底按阵营、牌名和座位顺序执行；同一内容每秒最多点一次。
   if (shouldRunLocalFallback(previous, localFallbackKey, now)) {
-    executeLocalFallback(ui, previous.modeFlag)
+    previous = executeFallbackWithSkillBudget(ui, previous)
   }
   if (now - decision.localStartedAt >= AUTO_BOT_LOCAL_BEFORE_TRUSTEE_MS) {
     // 本地持续未推进时只标记降级；原生托管由独立看门狗请求和确认。

@@ -608,7 +608,12 @@ function attachControl(
 /** 游戏刷新整理按钮后重新挂上三段控件，避免被原生显示逻辑盖掉。 */
 function patchSeatPrototype(selfSeatUi: Node, patcher: ReturnType<typeof createMethodPatcher>,
   store: XiaochaoConfigStore, runtime: Window): Node | null {
-  const proto = asRecord(Object.getPrototypeOf(selfSeatUi));
+  let proto = asRecord(Object.getPrototypeOf(selfSeatUi));
+  // showSortCardbtn 可能定义在父类原型上，向上找几层再放弃。
+  for (let depth = 0; proto && depth < 4; depth += 1) {
+    if (typeof proto.showSortCardbtn === 'function') break;
+    proto = asRecord(Object.getPrototypeOf(proto));
+  }
   if (!proto || typeof proto.showSortCardbtn !== 'function') return null;
   const wrap = (name: string, after: (seat: Node) => void) => {
     if (typeof proto[name] !== 'function' || patcher.isWrapped(proto, name)) return;
@@ -682,7 +687,7 @@ export function installHandSortController(
   };
 
   if (gameEvents) {
-    // 事件驱动：进局/重连挂按钮；手牌变化走协议事件自动整理；结算清理。不再 500ms 轮询。
+    // 事件驱动：进局/重连挂按钮；手牌变化走协议事件自动整理；结算清理。
     unsubEvents = gameEvents.subscribe((event) => {
       if (event.type === 'game-started' || event.type === 'game-reconnected') {
         sync();
@@ -693,6 +698,8 @@ export function installHandSortController(
         releaseHandSort();
       }
     });
+    // 1.5s 低频兜底：局后保护解除或座位 UI 短暂丢失后自动重挂，不依赖再次收到 game-started。
+    stopPolling = everyInterval('手牌整理兜底', HAND_SORT_SYNC_MS * 3, sync, {}, runtime);
   } else {
     stopPolling = everyInterval('手牌整理', HAND_SORT_SYNC_MS, sync, {}, runtime);
   }
