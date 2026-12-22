@@ -107,6 +107,7 @@ function userVisibleFieldsChanged(before, after) {
 export function notifyUserFeedbackUpdated(before, after) {
   if (!feedbackMailEnabled()) return
   if (!userVisibleFieldsChanged(before, after)) return
+  if (after.status === 'received') return
   const address = feedbackStatusNotifyAddress(after)
   if (!address) return
   const statusLabel = STATUS_LABELS[after.status] || after.status
@@ -129,7 +130,7 @@ export function notifyUserFeedbackUpdated(before, after) {
     '',
     `查看完整进度：${ticketPublicViewUrl(after.token)}`,
     '',
-    '此邮件由系统自动发送，请勿直接回复。',
+    '如需补充说明可直接回复本邮件。',
   )
   const subject = `【小抄反馈】${statusLabel}`
   queueFeedbackMail(() =>

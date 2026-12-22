@@ -31,11 +31,6 @@ const platformOptions: Array<{ value: FeedbackPlatform; label: string }> = [
   { value: 'userscript', label: '浏览器' },
 ]
 
-const contactKindOptions: Array<{ value: 'qq' | 'email'; label: string }> = [
-  { value: 'email', label: '邮箱（推荐）' },
-  { value: 'qq', label: 'QQ' },
-]
-
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function isSameAttachment(left: File, right: File): boolean {
@@ -54,18 +49,14 @@ export function FeedbackForm() {
   const bodyId = useId()
   const contactId = useId()
   const notifyEmailId = useId()
-  const statusEmailId = useId()
   const typeLabelId = useId()
   const platformLabelId = useId()
-  const contactKindLabelId = useId()
 
   const [type, setType] = useState<FeedbackType>('bug')
   const [platform, setPlatform] = useState<FeedbackPlatform | ''>('electron')
   const [body, setBody] = useState('')
-  const [contactType, setContactType] = useState<'qq' | 'email'>('email')
   const [contact, setContact] = useState('')
   const [notifyByEmail, setNotifyByEmail] = useState(false)
-  const [statusNotifyEmail, setStatusNotifyEmail] = useState('')
   const [files, setFiles] = useState<StagedFeedbackFile[]>([])
   const [busy, setBusy] = useState(false)
   const [submitPhase, setSubmitPhase] = useState<
@@ -82,15 +73,9 @@ export function FeedbackForm() {
     }
   }
 
-  function onContactTypeChange(next: 'qq' | 'email') {
-    setContactType(next)
-    setContact('')
-  }
-
   function resolvedStatusNotifyEmail(): string {
     if (!notifyByEmail) return ''
-    if (contactType === 'email') return contact.trim()
-    return statusNotifyEmail.trim()
+    return contact.trim()
   }
 
   function addFiles(nextFiles: FileList | null) {
@@ -160,21 +145,11 @@ export function FeedbackForm() {
       return
     }
     const statusEmail = resolvedStatusNotifyEmail()
-    if (notifyByEmail) {
-      if (!EMAIL_PATTERN.test(statusEmail)) {
-        setError(
-          contactType === 'email'
-            ? '请填写有效邮箱'
-            : '请填写接收进展邮件的邮箱',
-        )
-        return
-      }
+    if (notifyByEmail && !EMAIL_PATTERN.test(statusEmail)) {
+      setError('请填写有效邮箱')
+      return
     }
-    if (
-      contactType === 'email' &&
-      contact.trim() &&
-      !EMAIL_PATTERN.test(contact.trim())
-    ) {
+    if (contact.trim() && !EMAIL_PATTERN.test(contact.trim())) {
       setError('联系方式邮箱格式不正确')
       return
     }
@@ -186,7 +161,7 @@ export function FeedbackForm() {
         body,
         clientVersion: '',
         platform: type === 'bug' ? (platform as FeedbackPlatform) : platform,
-        contactType,
+        contactType: 'email',
         contact: contact.trim(),
         notifyEmail: notifyByEmail,
         statusNotifyEmail: statusEmail,
@@ -330,25 +305,14 @@ export function FeedbackForm() {
         <p>
           填写邮箱并勾选邮件通知后，需要补充信息、收到答复或问题修复时，我们会通过邮件提醒你。
         </p>
-        <FormField label="联系方式（选填）" labelId={contactKindLabelId}>
+        <FormField label="联系方式（选填）" htmlFor={contactId}>
           <div className="feedback-form__contact">
-            <RadioGroup
-              name="feedback-contact-type"
-              options={contactKindOptions}
-              value={contactType}
-              onChange={onContactTypeChange}
-              ariaLabelledBy={contactKindLabelId}
-            />
             <TextField
               id={contactId}
-              inputMode={contactType === 'qq' ? 'numeric' : 'email'}
-              type={contactType === 'email' ? 'email' : 'text'}
-              autoComplete={contactType === 'email' ? 'email' : 'off'}
-              placeholder={
-                contactType === 'qq'
-                  ? '选填，你的 QQ 号'
-                  : '推荐填写常用邮箱，如 123456@qq.com'
-              }
+              inputMode="email"
+              type="email"
+              autoComplete="email"
+              placeholder="推荐填写常用邮箱，如 123456@qq.com"
               value={contact}
               onChange={(event) => setContact(event.target.value)}
             />
@@ -365,23 +329,12 @@ export function FeedbackForm() {
             />
             <span>接收工单处理进展邮件</span>
           </label>
-          {notifyByEmail && contactType === 'qq' ? (
-            <TextField
-              id={statusEmailId}
-              type="email"
-              autoComplete="email"
-              placeholder="接收通知的邮箱"
-              value={statusNotifyEmail}
-              onChange={(event) => setStatusNotifyEmail(event.target.value)}
-            />
-          ) : null}
-          {notifyByEmail && contactType === 'email' ? (
+          {notifyByEmail ? (
             <p className="feedback-form__hint">通知将发往上方填写的邮箱。</p>
           ) : null}
         </FormField>
         <p className="feedback-form__hint">
-          不留邮箱也可提交，请保存提交后的专属进度链接，自行查看处理结果。仅留
-          QQ 号无法接收邮件提醒。
+          不留邮箱也可提交，请保存提交后的专属进度链接，自行查看处理结果。
         </p>
       </div>
 

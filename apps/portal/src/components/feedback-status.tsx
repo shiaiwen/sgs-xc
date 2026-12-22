@@ -1,16 +1,16 @@
-"use client";
+'use client'
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from 'react'
 import {
   fetchFeedbackTicket,
   formatAttachmentSize,
   formatFeedbackTime,
   resolveFeedbackAttachmentUrl,
   type FeedbackTicket,
-} from "@/lib/feedback-api";
+} from '@/lib/feedback-api'
 
-function statusClass(status: FeedbackTicket["status"]): string {
-  return `feedback-status__badge feedback-status__badge--${status}`;
+function statusClass(status: FeedbackTicket['status']): string {
+  return `feedback-status__badge feedback-status__badge--${status}`
 }
 
 export function FeedbackStatus({
@@ -18,64 +18,69 @@ export function FeedbackStatus({
   isFresh,
   uploadError = false,
 }: {
-  token: string;
-  isFresh: boolean;
-  uploadError?: boolean;
+  token: string
+  isFresh: boolean
+  uploadError?: boolean
 }) {
-  const [ticket, setTicket] = useState<FeedbackTicket | null>(null);
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [ticket, setTicket] = useState<FeedbackTicket | null>(null)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
 
-  const reloadTicket = useCallback(async (options?: { silent?: boolean }) => {
-    if (!options?.silent) setRefreshing(true);
-    try {
-      const value = await fetchFeedbackTicket(token);
-      setTicket(value);
-      setError("");
-      setLastSyncedAt(Date.now());
-    } catch (loadError) {
-      setTicket((prev) => {
-        if (!prev) {
-          setError(loadError instanceof Error ? loadError.message : "加载失败");
-        }
-        return prev;
-      });
-    } finally {
-      if (!options?.silent) setRefreshing(false);
-    }
-  }, [token]);
+  const reloadTicket = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) setRefreshing(true)
+      try {
+        const value = await fetchFeedbackTicket(token)
+        setTicket(value)
+        setError('')
+        setLastSyncedAt(Date.now())
+      } catch (loadError) {
+        setTicket((prev) => {
+          if (!prev) {
+            setError(
+              loadError instanceof Error ? loadError.message : '加载失败',
+            )
+          }
+          return prev
+        })
+      } finally {
+        if (!options?.silent) setRefreshing(false)
+      }
+    },
+    [token],
+  )
 
   useEffect(() => {
-    void reloadTicket();
-  }, [reloadTicket]);
+    void reloadTicket()
+  }, [reloadTicket])
 
   // 用户收藏链接后定时拉取，管理端改状态无需主动通知也能看到更新。
   useEffect(() => {
     const timer = window.setInterval(() => {
-      void reloadTicket({ silent: true });
-    }, 30000);
-    return () => window.clearInterval(timer);
-  }, [reloadTicket]);
+      void reloadTicket({ silent: true })
+    }, 30000)
+    return () => window.clearInterval(timer)
+  }, [reloadTicket])
 
   async function copyLink() {
-    const url = window.location.href.split("#")[0];
+    const url = window.location.href.split('#')[0]
     try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
     } catch {
-      setCopied(false);
+      setCopied(false)
     }
   }
 
   if (error) {
-    return <p className="feedback-status__error">{error}</p>;
+    return <p className="feedback-status__error">{error}</p>
   }
 
   if (!ticket) {
-    return <p className="feedback-status__loading">加载中…</p>;
+    return <p className="feedback-status__loading">加载中…</p>
   }
 
   return (
@@ -88,11 +93,11 @@ export function FeedbackStatus({
           </p>
           {uploadError ? (
             <p className="feedback-status__upload-error">
-              附件没有传上去。文字反馈已经记下，请用本页下方 QQ 找我补传截图。
+              附件没有传上去。文字反馈已经记下，如需补充截图请重新提交一条反馈。
             </p>
           ) : null}
           <button type="button" className="btn-primary" onClick={copyLink}>
-            {copied ? "已复制" : "复制本页链接"}
+            {copied ? '已复制' : '复制本页链接'}
           </button>
         </div>
       ) : null}
@@ -100,7 +105,9 @@ export function FeedbackStatus({
       <div className="feedback-status__card">
         <div className="feedback-status__head">
           <div className="feedback-status__head-main">
-            <span className={statusClass(ticket.status)}>{ticket.statusLabel}</span>
+            <span className={statusClass(ticket.status)}>
+              {ticket.statusLabel}
+            </span>
             <span className="feedback-status__type">{ticket.typeLabel}</span>
           </div>
           <div className="feedback-status__refresh">
@@ -115,7 +122,7 @@ export function FeedbackStatus({
               disabled={refreshing}
               onClick={() => void reloadTicket()}
             >
-              {refreshing ? "刷新中…" : "刷新进度"}
+              {refreshing ? '刷新中…' : '刷新进度'}
             </button>
           </div>
         </div>
@@ -150,14 +157,22 @@ export function FeedbackStatus({
                 <li key={item.id}>
                   {/* 清理后保留原文件名供核对，不再渲染失效的下载链接。 */}
                   {item.deletedAt ? (
-                    <span className="feedback-status__attachment-name">{item.name}</span>
+                    <span className="feedback-status__attachment-name">
+                      {item.name}
+                    </span>
                   ) : (
-                    <a href={resolveFeedbackAttachmentUrl(item.url)} target="_blank" rel="noreferrer">
+                    <a
+                      href={resolveFeedbackAttachmentUrl(item.url)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
                       {item.name}
                     </a>
                   )}
                   <span>
-                    {item.deletedAt ? "附件已过期清理" : formatAttachmentSize(item.size)}
+                    {item.deletedAt
+                      ? '附件已过期清理'
+                      : formatAttachmentSize(item.size)}
                   </span>
                 </li>
               ))}
@@ -165,24 +180,28 @@ export function FeedbackStatus({
           </section>
         ) : null}
 
-        {ticket.status !== "received" || ticket.publicNote ? (
+        {ticket.status !== 'received' || ticket.publicNote ? (
           <section className="feedback-status__section">
             <h2>处理说明</h2>
             <p className="feedback-status__note">
-              {ticket.publicNote || "正在处理，说明稍后更新。"}
+              {ticket.publicNote || '正在处理，说明稍后更新。'}
             </p>
           </section>
         ) : null}
 
-        {ticket.status === "fixed" && ticket.fixedVersion ? (
+        {ticket.status === 'fixed' && ticket.fixedVersion ? (
           <section className="feedback-status__section">
             <h2>修复版本</h2>
             <p>
               {ticket.fixedVersion}
               {ticket.changelogUrl ? (
                 <>
-                  {" "}
-                  <a href={ticket.changelogUrl} target="_blank" rel="noreferrer">
+                  {' '}
+                  <a
+                    href={ticket.changelogUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
                     查看更新说明
                   </a>
                 </>
@@ -192,11 +211,15 @@ export function FeedbackStatus({
         ) : null}
 
         {!isFresh ? (
-          <button type="button" className="feedback-status__copy" onClick={copyLink}>
-            {copied ? "链接已复制" : "复制进度链接"}
+          <button
+            type="button"
+            className="feedback-status__copy"
+            onClick={copyLink}
+          >
+            {copied ? '链接已复制' : '复制进度链接'}
           </button>
         ) : null}
       </div>
     </div>
-  );
+  )
 }

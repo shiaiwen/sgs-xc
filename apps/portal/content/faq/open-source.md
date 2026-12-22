@@ -1,6 +1,6 @@
 ---
 title: 开源
-description: 小抄项目导航、GitHub 仓库、反馈入口和交流群。
+description: 小抄项目导航、GitHub 仓库和反馈入口。
 ---
 
 ## 📦 项目列表
@@ -46,8 +46,3 @@ description: 小抄项目导航、GitHub 仓库、反馈入口和交流群。
 > ⚠️ 目前（10 月 10 日）油猴 JS 脚本**尚未经过测试**。
 >
 > [小抄 Bug 需求登记表](https://my.feishu.cn/base/PB5pbK52Vauugfsgkk2cv7Gdnmf?table=tblFMQCD0V3yYxDu&view=vewiY6CFx2) 总表
-
----
-
-## 💬 交流群
-- **QQ 1 群**：1009750459
