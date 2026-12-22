@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.100",
+    "file": "sgs-xc-1.0.100.user.js",
+    "size": 1187170,
+    "sha256": "d0ea1657c65a098ad0fbcff570ae2a15962826a4d0a0bb5970ed8d678394366e",
+    "publishedAt": "2026-12-22T03:11:59.795Z"
+  },
+  {
     "version": "1.0.98",
     "file": "sgs-xc-1.0.98.user.js",
     "size": 1187158,
