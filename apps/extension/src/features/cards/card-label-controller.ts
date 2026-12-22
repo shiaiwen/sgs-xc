@@ -6,6 +6,7 @@ import type { GameEvent, GameEventBus } from '../../runtime/game-event-bus.ts';
 import { createMethodPatcher } from '../../runtime/method-patch.ts';
 import { getMingpaiCardTags } from '../mingpai/graph/card-graph.ts';
 import { HAND_LABEL_ALIASES } from '../mingpai/rules/hand-label-aliases.ts';
+import { cardPointOf, readTanquePoint, tanqueDiffLabel, TANQUE_STATE_ID } from '../mingpai/rules/tanque-label.ts';
 import { readIncomingCardOwner } from '../mingpai/rules/hand-source-label.ts';
 import { readSpellName } from '../mingpai/spell-name.ts';
 import { XINYOU_TAG } from '../mingpai/xinyou-tag.ts';
@@ -222,14 +223,19 @@ export function installCardLabelController(
     }
     patcher.wrap(methodOwner(seat, 'UpdateState'), 'UpdateState', (original) => function (this: RuntimeObject, ...args) {
       const result = original.apply(this, args);
-      if (this === selfSeat && YUANJI_MARKS.some(({ stateId }) => stateId === args[0])) scheduleRefresh();
+      if (this === selfSeat && (args[0] === TANQUE_STATE_ID || YUANJI_MARKS.some(({ stateId }) => stateId === args[0]))) scheduleRefresh();
       return result;
     });
+    const tanquePoint = readTanquePoint(seat);
     for (const ui of cardUis(container, ['cardUis', 'cardUIs', 'handCardUis', 'handCardUIs'])) {
       const cardId = cardIdOf(ui);
       if (!(cardId > 0)) continue;
       const labels = yuanjiMarks.get(cardId) ?? [];
       if (isQi(cardId)) labels.push('炁');
+      if (tanquePoint !== null) {
+        const tanqueLabel = tanqueDiffLabel(cardPointOf(cardOf(ui), cardConfig.getCard(cardId), cardId), tanquePoint);
+        if (tanqueLabel) labels.push(tanqueLabel);
+      }
       if (shunji) {
         const card = cardOf(ui);
         const nativeSpell = Number(card?.FirstSkillId ?? card?.SpellId);
