@@ -6,7 +6,7 @@
     "dev": "next dev --port 3010",
     "build": "next build --webpack",
     "start": "next start --port 3010",
-    "lint": "eslint",
+    "lint": "eslint . --cache --cache-strategy content",
     "test": "node --test scripts/new-release.test.js",
     "new-release": "node scripts/new-release.js",
     "archive-release": "node scripts/archive-release.js",

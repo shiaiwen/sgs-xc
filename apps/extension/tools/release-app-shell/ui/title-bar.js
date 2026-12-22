@@ -42,11 +42,7 @@
           切换大区
           <sgs-icon name="down"></sgs-icon>
         </button>
-        <div class="shell-title">
-          <sgs-icon name="cloud"></sgs-icon>
-          <span id="WDVerSion">三国杀</span>
-          <sgs-icon name="cloud"></sgs-icon>
-        </div>
+
         <div class="window-controls">
           <button id="min" type="button" aria-label="最小化" title="最小化">
             <sgs-icon name="minimize"></sgs-icon>

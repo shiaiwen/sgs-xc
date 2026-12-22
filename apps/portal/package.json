@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint . --cache --cache-strategy content",
     "deploy": "node deploy/push.js",
     "deploy:downloads": "node deploy/push-downloads.js",
     "sync": "node deploy/watch.js"

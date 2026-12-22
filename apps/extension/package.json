@@ -1,6 +1,6 @@
 {
   "name": "SGSOL",
-  "version": "1.0.97",
+  "version": "1.0.100",
   "packageId": 1,
   "IsTest": false,
   "IsDebug": true,
@@ -66,7 +66,7 @@
     "dev:userscript:simple": "node tools/dev-userscript-bundle.js",
     "dev:ui": "vite --config vite.ui.config.ts",
     "typecheck": "node -e \"console.log('TypeScript checking is temporarily disabled.')\"",
-    "lint": "eslint .",
+    "lint": "eslint . --cache --cache-strategy content",
     "refresh:reference": "node ../../.reference/tools/refresh-reference-reverse.js"
   },
   "dependencies": {

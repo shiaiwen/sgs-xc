@@ -6,7 +6,7 @@
   "scripts": {
     "check:mail": "node scripts/check-feedback-mail.js",
     "start": "node src/index.js",
-    "lint": "eslint .",
+    "lint": "eslint . --cache --cache-strategy content",
     "cleanup:feedback": "node scripts/cleanup-feedback-attachments.js",
     "migrate:anniversary": "node scripts/migrate-anniversary-assist.js",
     "migrate:feedback": "node scripts/migrate-feedback-tickets.js",
