@@ -68,3 +68,6 @@ export const MUTE_ROOM_TIP_SCAN_MS = 1000;
 
 /** 阵营聊天面板。 */
 export const CAMP_CHAT_PANEL_SYNC_MS = 500;
+
+/** 远程通知：低频轮询服务端通知列表。 */
+export const REMOTE_NOTICE_SYNC_MS = 5 * 60 * 1000;

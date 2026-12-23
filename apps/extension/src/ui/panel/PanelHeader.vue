@@ -4,7 +4,7 @@
  * 点标题栏空白区域也可折叠/展开；按钮（停靠/折叠/插槽内控件）只执行自身动作。
  * pointerdown 冒泡给父级启动拖拽；按钮自身 stop 以免误拖。
  */
-import PanelDockIcon from '../icons/PanelDockIcon.vue';
+import PanelDockIcon from '../icons/PanelDockIcon.vue'
 
 defineProps({
   collapsed: {
@@ -12,14 +12,25 @@ defineProps({
     required: true,
   },
   dockedRight: Boolean,
-});
+})
 
-const emit = defineEmits(['toggle', 'drag-start', 'toggle-dock', 'header-click']);
+const emit = defineEmits([
+  'toggle',
+  'drag-start',
+  'toggle-dock',
+  'header-click',
+])
 
 function onHeaderClick(event) {
-  const target = event.target;
-  if (target instanceof Element && target.closest('button, a, input, select, textarea, [data-no-header-toggle]')) return;
-  emit('header-click');
+  const target = event.target
+  if (
+    target instanceof Element &&
+    target.closest(
+      'button, a, input, select, textarea, [data-no-header-toggle]',
+    )
+  )
+    return
+  emit('header-click')
 }
 </script>
 
@@ -42,11 +53,28 @@ function onHeaderClick(event) {
       :aria-label="collapsed ? '展开小抄' : '折叠小抄'"
       :data-tooltip="collapsed ? '展开小抄' : '折叠小抄'"
       @pointerdown.stop
-      @click="$emit('toggle')"
+      @click.stop="$emit('toggle')"
     >
-      <span class="xc-frame-toggle__icon" aria-hidden="true">
-        <span class="xc-frame-toggle__arrow xc-frame-toggle__arrow--bottom-left" />
-        <span class="xc-frame-toggle__arrow xc-frame-toggle__arrow--top-right" />
+      <svg
+        v-if="collapsed"
+        class="xc-frame-toggle__chevron"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+      <span v-else class="xc-frame-toggle__icon" aria-hidden="true">
+        <span
+          class="xc-frame-toggle__arrow xc-frame-toggle__arrow--bottom-left"
+        />
+        <span
+          class="xc-frame-toggle__arrow xc-frame-toggle__arrow--top-right"
+        />
       </span>
     </button>
     <button
@@ -57,7 +85,7 @@ function onHeaderClick(event) {
       :aria-pressed="String(dockedRight)"
       :data-tooltip="dockedRight ? '取消停靠' : '停靠右侧'"
       @pointerdown.stop
-      @click="$emit('toggle-dock')"
+      @click.stop="$emit('toggle-dock')"
     >
       <PanelDockIcon
         class="xc-frame-dock-button__icon"

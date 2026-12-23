@@ -21,6 +21,7 @@
     "release": "node tools/release.js",
     "deploy:portal": "npm run deploy -w apps/portal",
     "deploy:log": "npm run deploy -w apps/log",
-    "deploy:server": "npm run deploy -w apps/server"
+    "deploy:server": "npm run deploy -w apps/server",
+    "notice": "npm run notice -w apps/server"
   }
 }

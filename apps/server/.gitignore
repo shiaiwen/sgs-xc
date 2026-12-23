@@ -5,5 +5,7 @@ data/gift-codes-upstream.json
 data/xiaochao-manifest.json
 data/xiaochao-userscript.js
 data/feedback-tickets.json
+# 远程通知由管理员通过接口维护，属服务端运行时数据
+data/notices.json
 # 本地/运行时工单附件，不入库、不随部署上传
 data/feedback-attachments/

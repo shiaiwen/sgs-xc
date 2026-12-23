@@ -458,8 +458,8 @@ function applyMinutes() {
   align-items: center;
   gap: 8px;
   flex: 1;
-  min-height: 25px;
-  font-size: 12px;
+  min-height: 28px;
+  font-size: 14px;
   font-weight: 600;
 }
 .xiaochao-auto-bot__name::before {
@@ -478,12 +478,12 @@ function applyMinutes() {
   color: #fff0bd;
 }
 .xiaochao-auto-bot__action {
-  width: 48px;
-  min-height: 24px;
+  width: 54px;
+  min-height: 28px;
   border: 1px solid #806b42;
   border-radius: 5px;
   color: #e8cf97;
-  font-size: 11px;
+  font-size: 13px;
 }
 .xiaochao-auto-bot__action:hover {
   background: #433722;
@@ -507,7 +507,7 @@ function applyMinutes() {
   gap: 6px;
   margin-left: 24px;
   color: #c5b699;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 22px;
   cursor: pointer;
 }
@@ -534,7 +534,7 @@ function applyMinutes() {
   border: 1px solid rgba(242, 222, 156, 0.16);
   border-radius: 5px;
   color: #c5b699;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 16px;
   cursor: pointer;
 }
@@ -563,7 +563,7 @@ function applyMinutes() {
 }
 .xiaochao-auto-bot__choice small {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 12px;
   opacity: 0.76;
 }
 .xiaochao-auto-bot__choice:has(input:focus-visible),
@@ -580,7 +580,7 @@ function applyMinutes() {
   align-items: center;
   gap: 6px;
   color: #d6c59c;
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .xiaochao-auto-bot__duration input {
@@ -600,7 +600,7 @@ function applyMinutes() {
   flex: 0 0 auto;
   min-height: 24px;
   padding: 0 6px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -611,7 +611,7 @@ function applyMinutes() {
   border-radius: 4px;
   background: rgba(242, 222, 156, 0.05);
   color: #d6c59c;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -624,7 +624,7 @@ function applyMinutes() {
 .xiaochao-auto-bot__error {
   margin: 0;
   color: #ffb3b3;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -637,7 +637,7 @@ function applyMinutes() {
   padding-top: 6px;
   border-top: 1px solid rgba(242, 222, 156, 0.12);
   color: rgba(214, 197, 156, 0.7);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.4;
 }
 .xiaochao-auto-bot__status-dot {

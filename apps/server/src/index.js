@@ -12,6 +12,7 @@ import { createVersionRoutes } from './version/routes.js';
 import { createFeedbackRoutes } from './feedback/routes.js';
 import { createAnniversaryAssistRoutes } from './anniversary-assist/routes.js';
 import { createCustomBackgroundRoutes } from './custom-backgrounds/routes.js';
+import { createNoticeRoutes } from './notices/routes.js';
 
 const app = new Hono();
 const port = Number(process.env.PORT) || 8787;
@@ -37,6 +38,7 @@ app.route('/', createVersionRoutes());
 app.route('/', createFeedbackRoutes());
 app.route('/', createAnniversaryAssistRoutes());
 app.route('/', createCustomBackgroundRoutes());
+app.route('/', createNoticeRoutes());
 
 // 礼包码跟着上游每小时刷一次，接口只读缓存，不受上游抖动影响。
 startGiftCodeRefresh();

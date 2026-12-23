@@ -110,6 +110,7 @@ import {
   setAutoBotInstallError,
 } from '../features/auto-bot'
 import { installUpdateNoticeController } from '../features/update-notice'
+import { installRemoteNoticeController } from '../features/remote-notice'
 import { installGiftCodeController } from '../features/gift-code'
 import { installCustomRechargeController } from '../features/discount-recharge/custom-recharge-controller'
 import { installSecKillController } from '../features/sec-kill/sec-kill-controller'
@@ -705,6 +706,13 @@ function startXiaochaoCore(
   lifecycle.register(extraAssist.dispose)
   const updateNotice = installUpdateNoticeController(configStore, platform)
   lifecycle.register(updateNotice.dispose)
+  // 远程通知等登录后（核心启动）再装配，未登录不弹服务端通知。
+  try {
+    const remoteNotice = installRemoteNoticeController()
+    if (remoteNotice) lifecycle.register(remoteNotice.dispose)
+  } catch (error) {
+    console.error('[xiaochao] 远程通知初始化失败', error)
+  }
   const shanhetu = installShanhetuController(configStore, {
     cardConfigSource,
     gameEvents,

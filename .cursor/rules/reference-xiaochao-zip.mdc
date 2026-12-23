@@ -1,5 +1,5 @@
 ---
-description: 逆向对照时以本机这份经典版 1.7.10 脚本为准
+description: 逆向对照时以本机这份经典版 1.7.16 脚本为准
 alwaysApply: true
 ---
 
@@ -9,16 +9,16 @@ alwaysApply: true
 
 对照小抄脚本行为时，主要读这份经典版脚本：
 
-`D:\workspace\sgs-xc\.reference\currencies\xiaochao-1.7.10.user.js`
+`D:\workspace\sgs-xc\.reference\currencies\xiaochao-1.7.16.user.js`
 
-它从 `https://xiaochao.org/download/小抄.user.js` 下载，版本 **1.7.10**，清单在 `https://xiaochao.org/download/classic/manifest.json`。xiaochao.org 不是游戏官网。微端外壳另外从 `https://xiaochao.org/download/weiduan/xiaochao-latest.zip` 下载。压缩包和解压目录都在 `.reference/currencies/`，当前是 `xiaochao-weiduan-1.2.5.zip` 和 `xiaochao-weiduan-1.2.5/`。这个包只有外壳，里面没有小抄脚本。
+它从 `https://xiaochao.org/download/小抄.user.js` 下载，版本 **1.7.16**，清单在 `https://xiaochao.org/download/classic/manifest.json`。xiaochao.org 不是游戏官网。微端外壳另外从 `https://xiaochao.org/download/weiduan/xiaochao-latest.zip` 下载。压缩包和解压目录都在 `.reference/currencies/`，当前是 `xiaochao-weiduan-1.2.6.zip` 和 `xiaochao-weiduan-1.2.6/`。这个包只有外壳，里面没有小抄脚本。
 
 不要再找回已经删掉的旧目录：`appbak/`、`app-bak/`，以及更早的 `xiaochao-weiduan-*`。
 
-`https://log.xiaochao.org/` 的 `updates.txt` 比 **1.7.10** 新时，以日志里多出来的版本说明为准。这个日志站也不是游戏官网。本地副本是 `.reference/currencies/updates.txt`。
+`https://log.xiaochao.org/` 的 `updates.txt` 比 **1.7.16** 新时，以日志里多出来的版本说明为准。这个日志站也不是游戏官网。本地副本是 `.reference/currencies/updates.txt`。
 
 ## 本地镜像
 
 当前参考都在 `.reference/currencies/`，该目录不进 git。`refresh-reference-reverse.js` 不要再跑，它会按旧微端包另写一份脚本。
 
-`.reference/docs/reference-reverse-index.md` 里的行号还是 1.6.84 的，不能直接套到 1.7.10。
+`.reference/docs/reference-reverse-index.md` 里的行号还是 1.6.84 的，不能直接套到 1.7.16。

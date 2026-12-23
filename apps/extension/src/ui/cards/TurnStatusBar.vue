@@ -1,25 +1,25 @@
 <script setup lang="ts">
 /** 标题栏回合阶段与出杀计数展示。 */
-import { onBeforeUnmount, ref } from 'vue';
-import HourglassIcon from '../icons/HourglassIcon.vue';
-import SwordIcon from '../icons/SwordIcon.vue';
+import { onBeforeUnmount, ref } from 'vue'
+import HourglassIcon from '../icons/HourglassIcon.vue'
+import SwordIcon from '../icons/SwordIcon.vue'
 import {
   formatPhase,
   formatShaRemaining,
-  type TurnStatusStore
-} from '../../features/turn-status/turn-status-store.ts';
+  type TurnStatusStore,
+} from '../../features/turn-status/turn-status-store.ts'
 
 const props = defineProps<{
-  turnStatusStore: TurnStatusStore;
+  turnStatusStore: TurnStatusStore
   /** 折叠标题栏：只展示剩余出杀次数。 */
-  compact?: boolean;
-}>();
+  compact?: boolean
+}>()
 
-const snapshot = ref(props.turnStatusStore.getSnapshot());
+const snapshot = ref(props.turnStatusStore.getSnapshot())
 const stop = props.turnStatusStore.subscribe((next) => {
-  snapshot.value = next;
-});
-onBeforeUnmount(stop);
+  snapshot.value = next
+})
+onBeforeUnmount(stop)
 </script>
 
 <template>
@@ -29,8 +29,13 @@ onBeforeUnmount(stop);
     :aria-label="compact ? '剩余出杀次数' : '当前阶段与出杀次数'"
   >
     <template v-if="compact">
-      <span class="xc-turn-status__item xc-turn-status__item--compact-sha" title="当前行动角色本回合剩余出杀次数">
-        剩余<span class="xc-turn-status__compact-count">{{ formatShaRemaining(snapshot.shaRemaining) }}</span>
+      <span
+        class="xc-turn-status__item xc-turn-status__item--compact-sha"
+        title="当前行动角色本回合剩余出杀次数"
+      >
+        剩余<span class="xc-turn-status__compact-count">{{
+          formatShaRemaining(snapshot.shaRemaining)
+        }}</span>
       </span>
     </template>
     <template v-else>
@@ -61,17 +66,18 @@ onBeforeUnmount(stop);
   padding: 0 2px 0 4px;
   pointer-events: none;
   color: #cfc4ae;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
 }
 
 .xc-turn-status--compact {
+  flex: 0 0 auto;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
   padding: 0;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1;
 }
 
@@ -102,14 +108,16 @@ onBeforeUnmount(stop);
 }
 
 .xc-turn-status__item--compact-sha {
-  gap: 2px;
-  color: rgba(242, 222, 156, .72);
-  font-size: 12px;
-  font-weight: 700;
+  gap: 5px;
+  color: #e9e9e9;
+  font-size: 14px;
+  font-weight: 400;
 }
 
 .xc-turn-status__compact-count {
-  color: #fff1bd;
+  color: #e4bf70;
+  font-size: 16px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 </style>

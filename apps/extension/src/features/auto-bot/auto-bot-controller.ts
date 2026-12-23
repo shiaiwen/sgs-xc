@@ -261,8 +261,6 @@ export function installAutoBotController(
           watchdog.status() === 'requested'
         )
           return '托管中'
-        if ((play.decision?.fallbackLevel ?? 0) >= 1 || play.mode === 'local')
-          return '本地安全兜底'
         if (play.decision?.status === 'waiting-official') return '等待小杀推荐'
         if (play.decision?.status === 'executing-official')
           return '执行小杀推荐'
@@ -1001,9 +999,7 @@ export function installAutoBotController(
 
   /** 结算后的旧牌桌还可能残留按钮，明确收到新局事件才恢复出牌。 */
   function playWindow(): boolean {
-    const acted = handlePlayWindows(locator, globalObject, () =>
-      scheduleDeal(),
-    )
+    const acted = handlePlayWindows(locator, globalObject, () => scheduleDeal())
     metrics.popup(acted)
     return acted
   }
@@ -1034,7 +1030,7 @@ export function installAutoBotController(
     if (inOwnRound && !lastInOwnRound) {
       watchdog.releaseOnSelfTurn()
       watchdog.reset()
-      play = { ...play, decision: null, phase: 0, proactiveSkillTurn: -1 }
+      play = { ...play, decision: null, phase: 0 }
     }
     lastInOwnRound = inOwnRound
 
@@ -1056,7 +1052,7 @@ export function installAutoBotController(
     ) {
       if (watchdog.releaseUnreliableTrustee(slowHuangGai)) {
         lastTrusteeRecoveryAt = now
-        play = { ...play, decision: null, phase: 0, proactiveSkillTurn: -1 }
+        play = { ...play, decision: null, phase: 0 }
         publishStatus(true)
         return
       }
@@ -1177,16 +1173,11 @@ export function installAutoBotController(
         let resetStall = false
         let shouldSchedule = false
         if (event.type === 'turn-started') {
-          // 回合代次无论座位号是否齐全都更新；上一回合的锦囊触发不能带到新回合。
           play = {
             ...play,
             turnCount: event.turnCount,
             phase: 0,
             decision: null,
-            proactiveSkillTurn: -1,
-            playSkillTurn: -1,
-            playSkillAttempts: 0,
-            lastSpellTrigger: null,
           }
           if (event.seatIdKnown !== false && event.seatId === selfId) {
             watchdog.releaseOnSelfTurn()
@@ -1202,7 +1193,6 @@ export function installAutoBotController(
                 ...play,
                 phase: event.phase,
                 decision: null,
-                proactiveSkillTurn: -1,
               }
             } else {
               play = { ...play, phase: event.phase, decision: null }
@@ -1229,16 +1219,6 @@ export function installAutoBotController(
           if (event.srcSeatId === selfId) resetStall = true
           shouldSchedule = true
         } else if (event.type === 'spell-triggered') {
-          if (event.triggerContext) {
-            play = {
-              ...play,
-              lastSpellTrigger: {
-                ...event.triggerContext,
-                receivedAt: Date.now(),
-                turnCount: play.turnCount,
-              },
-            }
-          }
           if (event.seatId === selfId) resetStall = true
           shouldSchedule = true
         } else if (

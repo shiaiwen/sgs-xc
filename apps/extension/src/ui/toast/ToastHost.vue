@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { ToastNotice } from './toast-types';
+import type { ToastNotice } from './toast-types'
 
-defineProps<{ notices: readonly ToastNotice[] }>();
+defineProps<{ notices: readonly ToastNotice[] }>()
 </script>
 
 <template>
@@ -17,11 +17,22 @@ defineProps<{ notices: readonly ToastNotice[] }>();
       v-for="notice in notices"
       :key="notice.id"
       class="xc-notify"
-      :class="`xc-notify--${notice.kind}`"
+      :class="[
+        `xc-notify--${notice.kind}`,
+        { 'xc-notify--manual': notice.onRead },
+      ]"
       role="status"
     >
       <span class="xc-notify__icon" aria-hidden="true">!</span>
       <span class="xc-notify__message">{{ notice.message }}</span>
+      <button
+        v-if="notice.onRead"
+        class="xc-notify__read"
+        type="button"
+        @click.stop="notice.onRead()"
+      >
+        已读
+      </button>
     </div>
   </TransitionGroup>
 </template>
@@ -50,18 +61,29 @@ defineProps<{ notices: readonly ToastNotice[] }>();
   gap: 9px;
   box-sizing: border-box;
   padding: 9px 15px;
-  border: 1px solid rgba(242, 222, 156, .36);
+  border: 1px solid rgba(242, 222, 156, 0.36);
   border-radius: 7px;
-  background: rgba(29, 27, 24, .96);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .38);
+  background: rgba(29, 27, 24, 0.96);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
   color: #f3ead2;
-  font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif;
+  font:
+    13px/1.5 system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Microsoft YaHei',
+    sans-serif;
   text-align: left;
 }
 
-.xc-notify--success { --xc-notify-accent: #a9d49a; }
-.xc-notify--warning { --xc-notify-accent: #f2d27a; }
-.xc-notify--error { --xc-notify-accent: #f08a7a; }
+.xc-notify--success {
+  --xc-notify-accent: #a9d49a;
+}
+.xc-notify--warning {
+  --xc-notify-accent: #f2d27a;
+}
+.xc-notify--error {
+  --xc-notify-accent: #f08a7a;
+}
 
 .xc-notify__icon {
   display: inline-flex;
@@ -74,17 +96,45 @@ defineProps<{ notices: readonly ToastNotice[] }>();
   border: 1.5px solid var(--xc-notify-accent, #f2d27a);
   border-radius: 50%;
   color: var(--xc-notify-accent, #f2d27a);
-  font: 700 13px/1 system-ui, sans-serif;
+  font:
+    700 13px/1 system-ui,
+    sans-serif;
 }
 
 .xc-notify__message {
   overflow-wrap: anywhere;
 }
 
+.xc-notify--manual .xc-notify__message {
+  max-width: min(480px, 55vw);
+  max-height: 35vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  pointer-events: auto;
+}
+
+.xc-notify__read {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--xc-notify-accent);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.xc-notify__read:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .xc-notify-enter-active,
 .xc-notify-leave-active,
 .xc-notify-move {
-  transition: opacity .18s ease, transform .18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 
 .xc-notify-enter-from,

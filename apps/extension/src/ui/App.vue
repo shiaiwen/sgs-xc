@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
 })
 
 function handleHeaderClick(): void {
-  // 拖拽松手后会合成 click（header 捕获了指针），此时不应折叠/展开。
+  // 拖拽松手后会合成 click，此时不应折叠/展开。
   if (performance.now() - lastHeaderDragEndAt < HEADER_CLICK_AFTER_DRAG_MS)
     return
   toggleCollapsed()
@@ -249,10 +249,31 @@ function toggleCollapsed(): void {
     if (currentHeight !== '100vh') expandedHeight = currentHeight
     applyCollapsedDimensions(shell)
   } else {
+    const collapsedBounds = shell.getBoundingClientRect()
+    if (
+      isDockedRight.value ||
+      shouldSnapToRight(collapsedBounds.right, window.innerWidth)
+    ) {
+      applyRightDock(shell)
+      return
+    }
     releasePanelExpandSizeLimits(shell)
     setOwnedPanelLayout(shell, {
       height: expandedHeight,
       width: EXPANDED_WIDTH,
+    })
+    const position = constrainPanelPosition(
+      { left: collapsedBounds.left, top: collapsedBounds.top },
+      {
+        width: Number.parseFloat(EXPANDED_WIDTH),
+        height: Number.parseFloat(expandedHeight) || EXPANDED_PANEL_MIN_HEIGHT,
+      },
+      { width: window.innerWidth, height: window.innerHeight },
+    )
+    setOwnedPanelLayout(shell, {
+      left: `${position.left}px`,
+      top: `${position.top}px`,
+      right: 'auto',
     })
   }
   panel.toggleCollapsed()
@@ -319,7 +340,6 @@ function handleDragStart(event: PointerEvent): void {
   event.preventDefault()
   const shell = panelElement.value
   const header = event.currentTarget as HTMLElement
-  header.setPointerCapture?.(event.pointerId)
   const startedDocked = isDockedRight.value
   const startBounds = shell.getBoundingClientRect()
   const startX = event.clientX
@@ -337,6 +357,7 @@ function handleDragStart(event: PointerEvent): void {
     if (!dragStarted && !hasExceededDragThreshold(deltaX, deltaY)) return
     if (!dragStarted) {
       dragStarted = true
+      header.setPointerCapture?.(moveEvent.pointerId)
       if (startedDocked) detachFromRightDock(shell)
       setOwnedPanelLayout(shell, { right: 'auto' })
       shell.classList.add('xiaochao-panel--dragging')

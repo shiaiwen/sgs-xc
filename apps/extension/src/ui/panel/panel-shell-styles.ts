@@ -11,8 +11,8 @@ import alibabaIconfontUrl from './assets/alibaba-iconfont-dock.woff?inline'
 
 export const PANEL_SHELL_STYLE_ID = 'xiaochao-vue-panel-shell-style'
 
-/** 折叠胶囊的圆角取高度一半，两头是半圆。 */
-const COLLAPSED_PANEL_RADIUS = DOCK_COLLAPSED_PANEL_HEIGHT / 2
+/** 折叠胶囊的圆角。 */
+const COLLAPSED_PANEL_RADIUS = 8
 
 /**
  * Vue 面板外壳的独立样式。
@@ -102,15 +102,17 @@ html.xiaochao-game-viewport--docked #GameDiv {
   max-height: ${DOCK_COLLAPSED_PANEL_HEIGHT}px !important;
 }
 #createIframe.xiaochao-panel--collapsed {
-  border: 1px solid rgba(220, 190, 119, .42);
+  border: 1px solid rgba(59, 59, 59, .7);
   border-radius: ${COLLAPSED_PANEL_RADIUS}px;
   clip-path: inset(0 round ${COLLAPSED_PANEL_RADIUS}px);
-  background: linear-gradient(180deg, rgba(62, 48, 30, .96) 0%, rgba(35, 28, 21, .97) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 242, 190, .12);
-  transition: border-color .15s ease;
+  background: rgba(35, 35, 35, .72);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .24);
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
 }
 #createIframe.xiaochao-panel--collapsed:hover {
-  border-color: rgba(242, 222, 156, .7);
+  border-color: #665635;
+  background: rgba(48, 48, 48, .96);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .36);
 }
 #createIframe.xiaochao-panel--docked-right {
   border-radius: 8px 0 0 8px;
@@ -146,39 +148,38 @@ html.xiaochao-game-viewport--docked #GameDiv {
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
-  padding: 0 3px 0 8px;
+  padding: 0 6px 0 10px;
   background: transparent;
   border-bottom: 0;
 }
 #createIframe.xiaochao-panel--collapsed .xc-frame-toggle {
-  width: 18px;
-  height: 18px;
+  width: 30px;
+  height: 30px;
   margin: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 8px;
   background: transparent;
-  color: rgba(242, 222, 156, .78);
+  color: #ababab;
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .15s ease, color .15s ease;
 }
 #createIframe.xiaochao-panel--collapsed .xc-frame-toggle:hover {
-  background: rgba(242, 222, 156, .14);
-  color: #fff1bd;
+  background: rgba(215, 179, 91, .1);
+  color: #e4bf70;
 }
-#createIframe.xiaochao-panel--collapsed .xc-frame-toggle__arrow {
-  width: 5px;
-  height: 5px;
-}
-#createIframe.xiaochao-panel--collapsed .xc-frame-toggle[data-collapsed="1"] .xc-frame-toggle__arrow--bottom-left {
-  left: 4px;
-  bottom: 4px;
-}
-#createIframe.xiaochao-panel--collapsed .xc-frame-toggle[data-collapsed="1"] .xc-frame-toggle__arrow--top-right {
-  right: 4px;
-  top: 4px;
+#createIframe .xc-frame-toggle__chevron {
+  width: 15px;
+  height: 15px;
+  display: block;
+  pointer-events: none;
 }
 #createIframe.xiaochao-panel--collapsed .xc-frame-header__status {
-  margin: 0;
-  align-self: stretch;
+  flex: 1 1 auto;
+  margin: 0 6px 0 0;
+  align-self: center;
 }
 #createIframe .xc-frame-header__status {
   flex: 1 1 auto;
@@ -281,9 +282,9 @@ html.xiaochao-game-viewport--docked #GameDiv {
   position: relative;
   flex: 0 0 auto;
   box-sizing: border-box;
-  width: 22px;
-  height: 22px;
-  margin: 0 1px;
+  width: 24px;
+  height: 28px;
+  margin: 0;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -338,16 +339,16 @@ html.xiaochao-game-viewport--docked #GameDiv {
   min-width: 0;
   margin: 0;
   box-sizing: border-box;
-  height: 24px;
-  min-height: 24px;
-  padding: 2px 4px;
+  height: 28px;
+  min-height: 28px;
+  padding: 3px 4px;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
   color: #a99f8b;
   font-family: var(--xc-font-ui);
-  font-size: 12px;
+  font-size: 14px;
   text-shadow: none;
   line-height: 1.2;
   text-align: center;
@@ -678,9 +679,9 @@ html.xiaochao-game-viewport--docked #GameDiv {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 22px;
-  height: 22px;
-  margin: 0 1px;
+  width: 26px;
+  height: 28px;
+  margin: 0;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -1516,7 +1517,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xiaochao-others-entry > .xiaochao-others-entry__link--author-tip {
   display: flex;
   width: 100%;
-  min-height: 32px;
+  min-height: 36px;
   margin: 4px 0 0;
   padding: 0 10px;
   justify-content: center;
@@ -1528,7 +1529,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
   background: rgba(255, 140, 160, .08);
   box-shadow: none;
   color: #d9b3b9;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 400;
   letter-spacing: 0;
 }
@@ -1579,12 +1580,16 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xiaochao-others-entry .xiaochao-others-card__header {
   display: flex;
   align-items: center;
-  min-height: 34px;
+  min-height: 38px;
   padding: 6px 10px;
   border-bottom: 1px solid rgba(242, 222, 156, .1);
   box-sizing: border-box;
   color: #f2de9c;
-  font-size: 12px;
+  font-size: 14px;
+  font-weight: 700;
+}
+#createIframe .xiaochao-others-entry .xiaochao-others-settings-section .xiaochao-settings-section__title {
+  font-size: 14px;
   font-weight: 700;
 }
 #createIframe .xiaochao-others-entry .xiaochao-others-card__body {
@@ -1595,7 +1600,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xiaochao-others-entry .xiaochao-others-card__body > .xiaochao-block-entry,
 #createIframe .xiaochao-others-entry .xiaochao-others-card .xiaochao-seckill-entry__trigger {
   width: 100%;
-  min-height: 34px;
+  min-height: 38px;
   height: auto;
   margin: 0;
   padding: 0 2px;
@@ -1607,7 +1612,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
   background: transparent;
   box-shadow: none;
   color: #e6d6a8;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 400;
   white-space: nowrap;
 }
@@ -1618,8 +1623,8 @@ html.xiaochao-game-viewport--docked #GameDiv {
   color: #f2de9c;
 }
 #createIframe .xiaochao-others-entry .xiaochao-others-card .xiaochao-block-entry svg {
-  width: 13px;
-  height: 13px;
+  width: 15px;
+  height: 15px;
   flex: 0 0 auto;
   fill: none;
   stroke: currentColor;
@@ -1630,7 +1635,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
 #createIframe .xiaochao-others-entry .xc-silent__state {
   margin-left: auto;
   color: rgba(214, 197, 156, .72);
-  font-size: 11px;
+  font-size: 13px;
 }
 #createIframe .xiaochao-others-entry .xc-silent__state.on {
   color: #f2de9c;
@@ -1639,7 +1644,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
   content: '›';
   margin-left: auto;
   color: rgba(214, 197, 156, .55);
-  font-size: 14px;
+  font-size: 17px;
   line-height: 1;
 }
 #createIframe .xiaochao-others-entry .xiaochao-others-card__body > * + * {
@@ -1669,7 +1674,7 @@ html.xiaochao-game-viewport--docked #GameDiv {
   background: transparent;
   box-shadow: none;
   color: rgba(214, 197, 156, .78);
-  font-size: 11px;
+  font-size: 13px;
   text-align: left;
 }
 #createIframe .xiaochao-others-entry .xiaochao-others-card__footer .xiaochao-game-user-id-row:hover {

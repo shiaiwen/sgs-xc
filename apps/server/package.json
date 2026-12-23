@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "check:mail": "node scripts/check-feedback-mail.js",
+    "notice": "node scripts/notice-admin.js",
     "start": "node src/index.js",
     "lint": "eslint . --cache --cache-strategy content",
     "cleanup:feedback": "node scripts/cleanup-feedback-attachments.js",
